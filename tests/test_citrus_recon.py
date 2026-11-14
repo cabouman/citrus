@@ -520,15 +520,16 @@ def test_stages_are_validated():
 
 
 def test_stage_grids_and_weights():
-    """A stage's grid has floor(n / voxel_factor) voxels per axis; a binned block with a weight-0 pixel gets weight 0;
-    a profile broadcast over the rows is binned along the channels only."""
+    """A stage's grid has round(n / voxel_factor) voxels per axis filling the grid's box; a binned block with a
+    weight-0 pixel gets weight 0; a profile broadcast over the rows is binned along the channels only."""
     from citrus import Stage
     from citrus.multigrid import _stage_grid, _stage_panel, _stage_weights
     from citrus.scatter_solver import ConeGeometry, Grid
 
     grid = Grid(shape=(634, 634, 337), delta_voxel=0.0947)
     coarse = _stage_grid(grid, Stage(0.5 / 0.0947))
-    assert coarse.shape == (120, 120, 63) and math.isclose(coarse.delta_voxel, 0.5)
+    assert coarse.shape == (120, 120, 64) and math.isclose(coarse.delta_voxel, 634 * 0.0947 / 120)
+    assert all(math.isclose(a, b) for a, b in zip(coarse.extent, grid.extent))
     geometry = ConeGeometry(source_iso_dist=100.0, source_detector_dist=150.0, num_det_rows=4, num_det_channels=6,
                             delta_det_row=0.1, delta_det_channel=0.1)
     panel, _ = _stage_panel(geometry, Stage(row_binning=2, channel_binning=2))
@@ -539,6 +540,23 @@ def test_stage_grids_and_weights():
     # a profile broadcast over the rows ([1, C], e.g. a beam filter's thickness per channel) is binned along C only
     profile = torch.arange(6.0)[None]
     assert torch.equal(panel.image(profile), torch.tensor([[0.5, 2.5, 4.5]]))
+
+
+@pytest.mark.parametrize("shape, delta, aspect", [((634, 634, 337), 0.09474, 1.0), ((632, 632, 160), 0.09474, 2.111),
+                                                  ((572, 572, 139), 0.10508, 1.9033), ((601, 601, 321), 0.1, 1.0)])
+def test_stage_grids_share_the_transport_grid(shape, delta, aspect):
+    """Every stage of a schedule has the reconstruction grid's transport grid, whatever the grid's size: an extent a
+    little past a whole number of transport cells, thick slices, odd widths."""
+    from citrus import Stage
+    from citrus.multigrid import _stage_grid
+    from citrus.scatter_solver import Grid
+
+    grid = Grid(shape=shape, delta_voxel=delta, voxel_slice_aspect=aspect, recon_slice_offset=0.1)
+    cells = Grid.covering(grid, 1.0)
+    for voxel_cm in (0.5, 0.25, 0.125):
+        stage_grid = _stage_grid(grid, Stage(voxel_cm / delta))
+        assert Grid.covering(stage_grid, 1.0) == cells
+        assert math.isclose(stage_grid.delta_voxel, voxel_cm, rel_tol=0.01)
 
 
 @cuda

@@ -287,9 +287,9 @@ grid and data, and its number of outer iterations; the last stage is at full res
 The other settings of the schedule and of the config apply to every stage, and so do the MBIR settings and the region of
 a given ``model``; the config's ``scatter_view_stride`` counts full-resolution views. ``info`` is the last stage's, with
 ``info["stages"]`` the info of every stage (with ``"grid"``, ``"geometry"``, ``"num_views"`` and ``"state_carried"``),
-and the records the callbacks receive carry ``"stage"``. A stage's grid has floor(n / ``voxel_factor``) voxels along
-an axis of n; the stages keep one transport grid, and with it the scatter state, when the full grid's extent is a
-whole number of transport cells or slightly less.
+and the records the callbacks receive carry ``"stage"``. A stage's grid has round(n / ``voxel_factor``) voxels along
+an axis of n, their pitch set so that they fill the full grid's box, so every stage keeps the full grid's transport
+grid and with it the scatter state.
 
 ``scatter_view_interpolation_order``: 3 cubic Catmull-Rom on 4 neighbors
 (default), 2 quadratic (3-point
@@ -494,7 +494,8 @@ group names the group.
      - meaning
    * - ``voxel_factor``
      - ``1``
-     - voxel size over that of the reconstruction grid, a number >= 1; floor(n / factor) voxels per axis
+     - voxel size over that of the reconstruction grid, a number >= 1; round(n / factor) voxels per axis, filling
+       the grid's box
    * - ``row_binning``, ``channel_binning``
      - ``1``
      - detector rows and channels averaged into one

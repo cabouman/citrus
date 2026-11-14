@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import glob
 import json
+import math
 import os
 import re
 import struct
@@ -32,7 +33,8 @@ from typing import Optional
 import numpy as np
 import SimpleITK as sitk
 import yaml
-from scipy.ndimage import gaussian_filter1d, map_coordinates
+from scipy.ndimage import binary_fill_holes, gaussian_filter1d, map_coordinates
+from scipy.ndimage import label as label_regions
 from scipy.ndimage import shift as shift_image
 
 from citrus.scatter_solver import ConeGeometry, Grid, SourceModel
@@ -569,14 +571,39 @@ def drift_correction(frame: np.ndarray, k: int, drift: dict) -> np.ndarray:
     return (frame - offset) / gain
 
 
+def kept_frames(unwrapped_deg: np.ndarray, view_stride: int = 1) -> np.ndarray:
+    """The raw frames kept as views, in angle order: one frame per angle, then every view_stride-th.
+
+    While the gantry starts (or stops) the panel records several frames at nearly the same angle, less than a quarter of
+    the median angle step apart. Of each such run the last frame acquired is kept: the first exposure of a scan reads
+    low, the more so behind thick paths (a lower gain and a softer spectrum than the frames after it).
+
+    Args:
+        unwrapped_deg (ndarray): [V] gantry angle of every raw frame in degrees, unwrapped.
+        view_stride (int, optional): keep every n-th of the frames left. Defaults to 1.
+
+    Returns:
+        ndarray: raw frame indices of the kept views, in increasing angle.
+    """
+    order = np.argsort(unwrapped_deg)
+    step = np.median(np.diff(unwrapped_deg[order]))
+    keep = [int(order[0])]
+    for k in order[1:]:
+        if unwrapped_deg[k] - unwrapped_deg[keep[-1]] < 0.25 * step:
+            keep[-1] = max(keep[-1], int(k))   # the same angle: the later frame
+        else:
+            keep.append(int(k))
+    return np.array(keep[::view_stride])
+
+
 def load_scan(info: CaseInfo, row_bin: int, channel_bin: int, view_stride: int = 1, drift: Optional[dict] = None,
               crop_to_lit_rows: bool = True, off_focal_table: bool = False) -> CobraScan:
     """Read and preprocess the projections and air scans of a Varian case.
 
     Every kept view is, in order: drift corrected (``drift_correction``, on the raw frame index), paired with the air
     scans interpolated to its angle (the treatment gantry angle is the view angle + 90 degrees) and scaled to the
-    scan's mAs, shifted to the mean panel offset (the flex map), cropped to the lit rows and binned. Views whose angle
-    repeats the previous one (the gantry starting up) are dropped before every view_stride-th view is kept.
+    scan's mAs, shifted to the mean panel offset (the flex map), cropped to the lit rows and binned. One frame per angle
+    is kept while the gantry starts up, the last one acquired (``kept_frames``), before every view_stride-th view.
 
     Args:
         info (CaseInfo): case parameters.
@@ -602,14 +629,8 @@ def load_scan(info: CaseInfo, row_bin: int, channel_bin: int, view_stride: int =
     unwrapped = np.degrees(np.unwrap(np.radians(geom["gantry_deg"])))
     clockwise = bool(unwrapped[-1] > unwrapped[0])
 
-    # views in angle order, the repeated angles of a starting gantry dropped, then every view_stride-th
-    order = np.argsort(unwrapped)
-    step, last, keep = np.median(np.diff(unwrapped[order])), unwrapped[order[0]], [order[0]]
-    for k in order[1:]:
-        if unwrapped[k] - last >= 0.25 * step:
-            keep.append(k)
-            last = unwrapped[k]
-    frames = np.array(keep[::view_stride])
+    # views in angle order, one per angle of a starting gantry (kept_frames), then every view_stride-th
+    frames = kept_frames(unwrapped, view_stride)
 
     # air scans: per view, the two neighbours in gantry angle blended linearly
     air, air_deg, air_mas = air_scans(case_dir, clockwise)
@@ -755,13 +776,7 @@ def load_elekta_scan(info: ElektaInfo, row_bin: int, channel_bin: int, view_stri
     if len(geom["gantry_deg"]) != V or geom["radius_mm"] != 0.0:
         raise ValueError("geometry.xml does not match the projections (or a curved panel)")
     unwrapped = np.degrees(np.unwrap(np.radians(geom["gantry_deg"])))
-    order = np.argsort(unwrapped)
-    step, last, keep = np.median(np.diff(unwrapped[order])), unwrapped[order[0]], [order[0]]
-    for k in order[1:]:
-        if unwrapped[k] - last >= 0.25 * step:
-            keep.append(k)
-            last = unwrapped[k]
-    frames = np.array(keep[::view_stride])
+    frames = kept_frames(unwrapped, view_stride)
 
     mean_x, mean_y = float(geom["offset_x_mm"].mean()), float(geom["offset_y_mm"].mean())
     counts = np.empty((len(frames), Rd // row_bin, Cd // channel_bin), np.float32)
@@ -1218,12 +1233,52 @@ def write_volume(volume: np.ndarray, origin: tuple, spacing: tuple, path: str) -
     sitk.WriteImage(image, path, useCompression=True)
 
 
+def aligned_grid(shape: tuple, origin: tuple, spacing: tuple, width_cm: float, length_cm: float) -> Grid:
+    """The reconstruction grid on the voxels of an LPS volume: the volume's in-plane pitch and slice pitch, with voxel
+    centres on the volume's, at least width_cm across and length_cm along z.
+
+    Resampling the reconstruction onto the volume (``citrus_to_lps``) then copies voxels instead of interpolating
+    between them, which would average neighbours and lower the noise. CITRUS's grid is centred on the isocentre in x
+    and y, so the volume's voxel centres must lie a whole or half number of voxels from it; the width's parity puts
+    the grid's centres on them. The slices take any offset (``recon_slice_offset``).
+
+    Args:
+        shape (tuple): (nz, ny, nx) of the volume.
+        origin (tuple): its origin (x, y, z) in mm.
+        spacing (tuple): its spacing (x, y, z) in mm, the same in x and y.
+        width_cm (float): smallest extent in x and y in cm.
+        length_cm (float): smallest extent along z in cm.
+
+    Returns:
+        Grid: the grid, square in x and y.
+    """
+    if not math.isclose(spacing[0], spacing[1]):
+        raise ValueError(f"the volume's voxels are not square in x and y: {spacing[:2]}")
+    delta, slice_cm = spacing[0] / 10.0, spacing[2] / 10.0
+    # voxel i of the volume sits at origin / spacing + i voxels from the isocentre, and voxel k of a grid of n at
+    # k - (n - 1) / 2: they coincide when 2 origin / spacing + n - 1 is even
+    halves = [2.0 * origin[a] / spacing[a] for a in (0, 1)]
+    if any(abs(h - round(h)) > 1e-6 for h in halves) or round(halves[0]) % 2 != round(halves[1]) % 2:
+        raise ValueError(f"the volume's voxel centres are not on a grid centred on the isocentre: origin {origin[:2]}")
+    n = math.ceil(width_cm / delta - 1e-6)
+    n += (n - 1 + round(halves[0])) % 2
+    num_slices = math.ceil(length_cm / slice_cm - 1e-6)
+    # slice k at z = slice_cm (k - (num_slices - 1) / 2) + offset in CITRUS z (= -S); the offset puts one on the
+    # volume's first slice, and so on all of them
+    offset = (-origin[2] / 10.0 + slice_cm * (num_slices - 1) / 2) % slice_cm
+    if offset > slice_cm / 2:
+        offset -= slice_cm
+    return Grid(shape=(n, n, num_slices), delta_voxel=delta, voxel_slice_aspect=slice_cm / delta,
+                recon_slice_offset=offset)
+
+
 def citrus_to_lps(volume: np.ndarray, grid: Grid, shape: tuple, origin: tuple, spacing: tuple) -> np.ndarray:
     """Resample a CITRUS volume [rows, cols, slices] onto an LPS grid [z, y, x] (CITRUS x = L, y = -P, z = -S).
 
     Args:
         volume (ndarray): [R, C, S] volume.
-        grid (Grid): its grid (MBIRTORCH places slice k at z = dz (k - (S - 1) / 2) + recon_slice_offset, whatever
+        grid (Grid): its grid (MBIRTORCH places slice k at z = dz (k - (S - 1) / 2) + recon_slice_offset, dz the
+            slice pitch delta_voxel * voxel_slice_aspect, whatever
             the panel's row offset).
         shape (tuple): (nz, ny, nx) of the LPS grid.
         origin (tuple): its origin in mm.
@@ -1237,7 +1292,7 @@ def citrus_to_lps(volume: np.ndarray, grid: Grid, shape: tuple, origin: tuple, s
     R, C, S = volume.shape
     rows = (-y / 10.0 / grid.delta_voxel + (R - 1) / 2.0)
     cols = x / 10.0 / grid.delta_voxel + (C - 1) / 2.0
-    slices = (-z / 10.0 - grid.recon_slice_offset) / grid.delta_voxel + (S - 1) / 2.0
+    slices = (-z / 10.0 - grid.recon_slice_offset) / (grid.delta_voxel * grid.voxel_slice_aspect) + (S - 1) / 2.0
     zz, yy, xx = np.meshgrid(slices, rows, cols, indexing="ij")
     out = map_coordinates(volume, [yy.ravel(), xx.ravel(), zz.ravel()], order=1, mode="constant",
                           cval=float(volume.min()))
@@ -1254,14 +1309,15 @@ def comparison_figure(recon_hu: np.ndarray, clinical_hu: np.ndarray, ct_hu: np.n
     """Axial and coronal slices of the deformed CT, the clinical CBCT and the CITRUS reconstruction, with the
     differences of the two CBCTs against the CT inside the field of view.
 
-    The images share the CT's HU window and the differences a symmetric window. The axial slice is the middle one;
-    the coronal slice passes through the body's centre on it.
+    The images share the CT's HU window and the differences a symmetric window. The differences are shown over the
+    patient (the CT's body with holes filled, inside the field of view) and are zero elsewhere. The axial slice is the
+    middle one; the coronal slice passes through the body's centre on it.
 
     Args:
         recon_hu (ndarray): [z, y, x] CITRUS reconstruction in HU on the CT's grid.
         clinical_hu (ndarray): [z, y, x] clinical CBCT in HU.
         ct_hu (ndarray): [z, y, x] deformed CT in HU.
-        fov (ndarray): [z, y, x] field-of-view mask of the differences.
+        fov (ndarray): [z, y, x] field-of-view mask.
         spacing (tuple): (x, y, z) spacing in mm.
         path (str): output image.
         title (str): figure title.
@@ -1277,7 +1333,9 @@ def comparison_figure(recon_hu: np.ndarray, clinical_hu: np.ndarray, ct_hu: np.n
     kz = nz // 2
     body = ct_hu[kz] > -300
     ky = int(round(np.nonzero(body)[0].mean())) if body.any() else ct_hu.shape[1] // 2
-    inside = fov > 0
+    labels, _ = label_regions(ct_hu > -500)
+    patient = labels == np.argmax(np.bincount(labels.ravel())[1:]) + 1      # the largest connected part
+    inside = np.stack([binary_fill_holes(s) for s in patient]) & (fov > 0)  # the patient, as in the 3D score
     columns = [("deformed CT", ct_hu, False), ("clinical CBCT", clinical_hu, False), ("CITRUS", recon_hu, False),
                ("clinical CBCT - CT", clinical_hu - ct_hu, True), ("CITRUS - CT", recon_hu - ct_hu, True)]
     views = [("axial", lambda v: v[kz], "upper", spacing[1] / spacing[0]),
@@ -1290,11 +1348,11 @@ def comparison_figure(recon_hu: np.ndarray, clinical_hu: np.ndarray, ct_hu: np.n
         for j, (name, volume, difference) in enumerate(columns):
             ax = axes[i, j]
             if difference:
-                image = np.where(cut(inside), cut(volume), np.nan)
-                mae = float(np.abs(volume[inside & (ct_hu > -1000)]).mean())
-                shown = ax.imshow(image, cmap="RdBu_r", vmin=-difference_window, vmax=difference_window,
+                image = np.where(cut(inside), cut(volume), 0.0)
+                mae, bias = float(np.abs(volume[inside]).mean()), float(volume[inside].mean())
+                shown = ax.imshow(image, cmap="coolwarm", vmin=-difference_window, vmax=difference_window,
                                   origin=origin, aspect=aspect, interpolation="nearest")
-                ax.set_title(f"{name}\nMAE in the FOV {mae:.0f} HU" if i == 0 else name, fontsize=10)
+                ax.set_title(f"{name}\nMAE {mae:.0f} HU, bias {bias:+.0f} HU" if i == 0 else name, fontsize=10)
             else:
                 shown = ax.imshow(cut(volume), cmap="gray", vmin=window[0], vmax=window[1], origin=origin,
                                   aspect=aspect, interpolation="nearest")
@@ -1303,8 +1361,17 @@ def comparison_figure(recon_hu: np.ndarray, clinical_hu: np.ndarray, ct_hu: np.n
             ax.set_yticks([])
             if j == 0:
                 ax.set_ylabel(view)
-        fig.colorbar(axes[i, 2].images[0], ax=axes[i, :3], shrink=0.8, label="HU")
-        fig.colorbar(shown, ax=axes[i, 3:], shrink=0.8, label="HU difference")
+    bars = [fig.colorbar(image, ax=columns_of_bar, shrink=0.8)                            # one bar per window,
+            for image, columns_of_bar in ((axes[0, 2].images[0], axes[:, :3]), (shown, axes[:, 3:]))]  # both views
     fig.suptitle(title)
-    fig.savefig(path, dpi=120)
+    # centre the bars on the images (from the top of the axial row to the bottom of the coronal one), then freeze
+    # the layout so the move holds
+    fig.canvas.draw()
+    fig.set_layout_engine("none")
+    middle = (axes[0, 0].get_position().y1 + axes[1, 0].get_position().y0) / 2
+    for bar, bar_title in zip(bars, ("HU", "HU difference")):
+        box = bar.ax.get_position()
+        bar.ax.set_position([box.x0, middle - box.height / 2, box.width, box.height])
+        bar.ax.set_title(bar_title, fontsize=10, loc="left")   # left-aligned, clear of the panels
+    fig.savefig(path, dpi=120, bbox_inches="tight")   # tight: room for the bar titles
     plt.close(fig)

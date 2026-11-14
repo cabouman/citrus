@@ -542,7 +542,9 @@ code of their own beyond binning the data and building the stage's solver and mo
 do not depend on the voxel size or the detector binning. Carrying them over keeps the recursion going: a fresh state
 at every stage would restart the multiple scatter from the first order and lag the volume again. The views and the
 transport grid therefore have to match, which is why ``scatter_view_stride`` counts full-resolution views and why a
-stage's grid is floor(n / ``voxel_factor``) voxels: it never reaches past the full grid, whose cells it then shares.
+stage's grid is built from the full grid: round(n / ``voxel_factor``) voxels along an axis of n, their pitch set so
+that they fill the full grid's box. Every stage then has the same box and so the same transport grid, whatever the
+full grid's size.
 A fractional voxel factor lets the stages use round voxel sizes, such as 5 mm, over a grid on the clinical image's
 voxels.
 

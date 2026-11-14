@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.28.1 - 2026-11-14
+
+- **Stage grids fill the full grid's box.** A multigrid stage's grid has round(n / `voxel_factor`) voxels along an
+  axis of n, their pitch set so that they fill the reconstruction grid's box. Every stage then has the same
+  transport grid and keeps the scatter state, whatever the grid's size. Before, a stage had floor(n / `voxel_factor`)
+  voxels of exactly `voxel_factor` times the pitch, which shared the transport grid only when the full grid's
+  extent was a whole number of transport cells or slightly less; a grid a little wider (e.g. 634 voxels of
+  0.947 mm) had one more cell than the stages before it, and its stage restarted the scatter.
+
 ## v0.28.0 - 2026-11-12
 
 - **No metal mask.** `CitrusConfig.metal_attenuation_threshold`, `citrus.citrus.metal_fill` and the records

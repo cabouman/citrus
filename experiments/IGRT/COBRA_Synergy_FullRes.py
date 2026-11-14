@@ -7,14 +7,13 @@ CITRUS reconstruction and (5) the figure against the clinical CBCT and the defor
 
     python COBRA_Synergy_FullRes.py
 
-This is the full-resolution version: every view and pixel (as loaded below) on the clinical CBCT's voxels, through
-multigrid stages from 5 mm voxels. COBRA_Synergy_LowRes.py is the same reconstruction on binned data.
+This is the full-resolution version: every view and pixel (as loaded below) on the clinical CBCT's voxels and
+slices, through multigrid stages from 5 mm voxels. COBRA_Synergy_LowRes.py is the same reconstruction on binned data.
 
 It ran on an 80 GB H100 (the GPU peak is about 54 GB on the TrueBeam) and needs well over 25 GB of RAM; a case
 is about 1 GB on disk.
 """
 
-import math
 import os
 import time
 
@@ -24,13 +23,13 @@ os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "garbage_collection_threshold:0
 import numpy as np
 import torch
 
-from cobra_tools import (CobraScan, LongSideFieldSource, citrus_to_lps, comparison_figure, download_case,
-                         field_of_view_region, half_fan_weights, ibeam_evo_couch, initial_volume, load_elekta_scan,
-                         parabolic_bowtie_cm, read_elekta_info, read_volume, write_volume)
+from cobra_tools import (CobraScan, LongSideFieldSource, aligned_grid, citrus_to_lps, comparison_figure,
+                         download_case, field_of_view_region, half_fan_weights, ibeam_evo_couch, initial_volume,
+                         load_elekta_scan, parabolic_bowtie_cm, read_elekta_info, read_volume, write_volume)
 
 from citrus import CitrusConfig, Schedule, Stage, citrus_recon
 from citrus.recon.mbir_bridge import make_cone_model
-from citrus.scatter_solver import Grid, ScatterSolver, SolverConfig, detector_response, load_spectrum_txt, no_grid
+from citrus.scatter_solver import ScatterSolver, SolverConfig, detector_response, load_spectrum_txt, no_grid
 from citrus.utilities import effective_energy, mass_attenuation_at
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -80,9 +79,8 @@ COUCH_CARBON_PER_CM, COUCH_FOAM_PER_CM, COUCH_THICKNESS_CM = 0.25, 0.02, 5.05
 # CITRUS settings
 ROW_BIN, CHANNEL_BIN = 1, 1            # detector rows and channels per binned pixel (none: 0.8 mm)
 VIEW_STRIDE = 1                        # every view
-VOXEL_CM = 0.1                         # voxel of the last stage, which is also the final image
 GRID_WIDTH_CM = 60.0                   # lateral extent of the volume (at least the reference volume's)
-GRID_LENGTH_CM = 32.0                  # extent along z
+GRID_LENGTH_CM = 32.0                  # extent along z (at least)
 SCATTER_VIEW_STRIDE = 16               # the scatter is computed on every 16th view and interpolated in angle between
 GROUPING_OBJECT_SIZE_CM = 30.0         # object size of the solver's energy groups
 QUADRATURE_POINT_SPACING_CM = 1.0      # spacing of the scatter solver's quadrature points
@@ -113,6 +111,7 @@ print(f"[{CASE}] {info.kvp:g} kV, {info.tube_current_ma:g} mA, {info.pulse_ms:g}
       f"collimator {info.collimator}; open beam {info.flat_field:.0f}", flush=True)
 os.makedirs(OUTPUT, exist_ok=True)
 ct, origin, spacing = read_volume(os.path.join(case_dir, "ct_def_masked.mha"))   # deformed CT on the CBCT's grid
+VOXEL_CM = float(spacing[0]) / 10.0   # the last stage's voxel, the final image: the clinical CBCT's
 recon_path = os.path.join(OUTPUT, f"{CASE}_citrus_hu.mha")
 
 if RECONSTRUCT:
@@ -131,11 +130,10 @@ if RECONSTRUCT:
     measurement_weights = half_fan_weights(geometry)
     if scan.dead is not None:
         measurement_weights = measurement_weights * ~scan.dead
-    # the volume: at least GRID_WIDTH_CM and the reference volume wide, in whole cm, with floor(extent / voxel) voxels
-    # per axis, so that every stage's grid has the same 1 cm transport cells (they carry the scatter state)
-    width_cm = math.ceil(max(GRID_WIDTH_CM, ct.shape[2] * spacing[0] / 10.0, ct.shape[1] * spacing[1] / 10.0))
-    n_xy = int(width_cm / VOXEL_CM + 1e-6)
-    grid = Grid(shape=(n_xy, n_xy, int(GRID_LENGTH_CM / VOXEL_CM + 1e-6)), delta_voxel=VOXEL_CM)
+    # the volume on the clinical CBCT's voxels, its slices included, at least GRID_WIDTH_CM and the reference volume
+    # wide and GRID_LENGTH_CM long: the result is then copied onto the clinical grid, not interpolated
+    width_cm = max(GRID_WIDTH_CM, ct.shape[2] * spacing[0] / 10.0, ct.shape[1] * spacing[1] / 10.0)
+    grid = aligned_grid(ct.shape, origin, spacing, width_cm, GRID_LENGTH_CM)
     # the couch, a known object: in the scatter scene and the modelled primary, its line integrals removed from the
     # corrected data
     couch_per_cm, couch_mask = ibeam_evo_couch(grid.shape[:2], VOXEL_CM, CASES[CASE]["couch_top_mm"] / 10.0,

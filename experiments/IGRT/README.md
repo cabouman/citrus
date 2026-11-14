@@ -15,7 +15,8 @@ previous stage's volume and scatter state.
 
 - `LowRes`: binned data (TrueBeam 4 x 2 pixels and every 2nd view, Halcyon 2 x 6, Synergy 2 x 2) and 1.25 mm voxels
   (2 mm for the Halcyon), in three stages from 5 mm voxels; MBIRTORCH's default prior. It runs on a 12 GB GPU.
-- `FullRes`: every view and pixel (Halcyon channels in pairs) on the clinical CBCT's voxels (about 1 mm), in four
+- `FullRes`: every view and pixel (Halcyon channels in pairs) on the clinical CBCT's voxels and slices (about 1 mm
+  in-plane, 1 or 2 mm slices), so that the result is copied onto the clinical grid rather than interpolated, in four
   stages from 5 mm voxels; a sharper prior (sharpness 1.25, T 0.25). It needs a GPU with about 60 GB, such as an
   80 GB H100.
 
