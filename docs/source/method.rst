@@ -833,8 +833,8 @@ number of outer iterations. A stage takes every ``view_stride``-th view and aver
 measurement weights and the detector gain over blocks of ``row_binning`` x ``channel_binning`` pixels. A remainder of
 rows or channels is trimmed at both ends, with the panel centre moved and the source's field margins widened by the
 trim, and a block that holds a measurement of weight 0 (a dead pixel) gets weight 0. The stage reconstructs on a grid
-whose voxels are ``voxel_factor`` times larger, any number of at least 1, with floor(n / ``voxel_factor``) voxels
-along each axis of n, so that it lies within the full grid's extent. The known objects are averaged over the fine
+whose voxels are about ``voxel_factor`` times larger, any number of at least 1: round(n / ``voxel_factor``) voxels
+along each axis of n, their pitch set so that they fill the full grid's box. The known objects are averaged over the fine
 voxels of each coarse voxel, so that a thin object such as a couch shell keeps its line integrals, and the region of
 reconstruction of the given model is resampled to the stage's grid. The model's MBIR settings (sharpness, SNR, the
 prior's parameters) apply to every stage. The stage's solver is a copy of the scanner's with the binned geometry, the

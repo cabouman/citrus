@@ -2,15 +2,14 @@
 
 A schedule with ``stages`` (``Schedule.stages``) runs the CITRUS loop once per :class:`Stage`. A stage takes every n-th
 view, averages the counts over blocks of detector rows and channels and reconstructs on a grid with larger voxels
-within the same extent; it starts from the previous stage's volume, interpolated to its grid, and keeps the per-view
-scatter state of the previous stage when the computed views and the transport grid are the same. The last stage is at
-full resolution. The design is in docs/source/method.rst, "Multigrid stages".
+over the same box; it starts from the previous stage's volume, interpolated to its grid, and keeps the per-view
+scatter state of the previous stage when the computed views are the same (the transport grid always is). The last stage
+is at full resolution. The design is in docs/source/method.rst, "Multigrid stages".
 """
 
 from __future__ import annotations
 
 import copy
-import math
 from collections import OrderedDict
 from dataclasses import dataclass, replace
 from typing import Callable, Optional
@@ -34,8 +33,9 @@ class Stage:
 
     Attributes:
         voxel_factor (float): voxel size over that of the reconstruction grid, a number >= 1 (e.g. 0.5 / 0.0947 for
-            5 mm voxels over a 0.947 mm grid); each axis gets floor(n / voxel_factor) voxels, so that the stage's grid
-            lies within the reconstruction grid's extent. Defaults to 1.
+            5 mm voxels over a 0.947 mm grid); an axis of n voxels gets round(n / voxel_factor), which fill the
+            reconstruction grid's box, so the voxel size is voxel_factor times that of the grid up to the rounding.
+            Defaults to 1.
         row_binning (int): detector rows averaged into one. Defaults to 1.
         channel_binning (int): detector channels averaged into one. Defaults to 1.
         view_stride (int): every n-th view is used. Defaults to 1.
@@ -144,10 +144,16 @@ def _stage_panel(geometry, stage: Stage):
 
 
 def _stage_grid(grid: Grid, stage: Stage) -> Grid:
-    """The grid of a stage: voxels ``voxel_factor`` times larger, floor(n / voxel_factor) of them per axis."""
+    """The grid of a stage: the reconstruction grid's box, with round(n / voxel_factor) voxels (at least 1) along an
+    axis of n, their pitch set so that they fill the box. Every stage then has the box, and so the transport grid, of
+    the reconstruction grid."""
     factor = float(stage.voxel_factor)
-    return replace(grid, shape=tuple(max(1, int(math.floor(int(n) / factor + 1e-6))) for n in grid.shape),
-                   delta_voxel=grid.delta_voxel * factor)
+    shape = tuple(max(1, int(round(int(n) / factor))) for n in grid.shape)
+    extent_x, extent_y, extent_z = grid.extent
+    num_rows, num_cols, num_slices = shape
+    delta = extent_x / num_cols
+    return replace(grid, shape=shape, delta_voxel=delta, voxel_row_aspect=extent_y / num_rows / delta,
+                   voxel_slice_aspect=extent_z / num_slices / delta)
 
 
 def _resample(volume: Tensor, shape) -> Tensor:
