@@ -6,14 +6,13 @@ if needed, and the parameters read from its metadata, (3) the preprocessing of t
 
     python COBRA_TrueBeam_FullRes.py
 
-This is the full-resolution version: every view and pixel (as loaded below) on the clinical CBCT's voxels, through
-multigrid stages from 5 mm voxels. COBRA_TrueBeam_LowRes.py is the same reconstruction on binned data.
+This is the full-resolution version: every view and pixel (as loaded below) on the clinical CBCT's voxels and
+slices, through multigrid stages from 5 mm voxels. COBRA_TrueBeam_LowRes.py is the same reconstruction on binned data.
 
 It ran on an 80 GB H100 (the GPU peak is about 54 GB on the TrueBeam) and needs well over 25 GB of RAM; a case
 is about 1.25 GB on disk.
 """
 
-import math
 import os
 import time
 
@@ -23,14 +22,14 @@ os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "garbage_collection_threshold:0
 import numpy as np
 import torch
 
-from cobra_tools import (CobraScan, air_row_profile, blade_field_margin_cm, bowtie_transmission, citrus_to_lps,
-                         comparison_figure, couch_attenuation, download_case, field_of_view_region, half_fan_weights,
-                         initial_volume, load_scan, read_case_info, read_volume, write_volume)
+from cobra_tools import (CobraScan, air_row_profile, aligned_grid, blade_field_margin_cm, bowtie_transmission,
+                         citrus_to_lps, comparison_figure, couch_attenuation, download_case, field_of_view_region,
+                         half_fan_weights, initial_volume, load_scan, read_case_info, read_volume, write_volume)
 
 from citrus import CitrusConfig, Schedule, Stage, citrus_recon
 from citrus.recon.mbir_bridge import make_cone_model
-from citrus.scatter_solver import (Grid, ScatterSolver, SolverConfig, SourceModel, anti_scatter_grid,
-                                   detector_response, filter_thickness_from_transmission, load_spectrum_txt)
+from citrus.scatter_solver import (ScatterSolver, SolverConfig, SourceModel, anti_scatter_grid, detector_response,
+                                   filter_thickness_from_transmission, load_spectrum_txt)
 from citrus.utilities import effective_energy, mass_attenuation_at
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -84,10 +83,8 @@ GRID_LINES_PER_CM = 60.0
 # CITRUS settings
 ROW_BIN, CHANNEL_BIN = 1, 1            # detector rows and channels per binned pixel (none)
 VIEW_STRIDE = 1                        # every view (a whole rotation has about 900)
-VOXEL_CM = None                        # voxel of the last stage, the final image; None: the clinical CBCT's
-                                       # in-plane voxel (0.947 mm for G008, 0.908 mm for G007)
 GRID_WIDTH_CM = 60.0                   # lateral extent of the volume (at least the reference volume's)
-GRID_LENGTH_CM = 32.0                  # extent along z
+GRID_LENGTH_CM = 32.0                  # extent along z (at least)
 SCATTER_VIEW_STRIDE = 32               # the scatter is computed on every 32nd view and interpolated in angle between
 GROUPING_OBJECT_SIZE_CM = 30.0         # object size of the solver's energy groups
 QUADRATURE_POINT_SPACING_CM = 1.0      # spacing of the scatter solver's quadrature points
@@ -119,8 +116,7 @@ print(f"[{CASE}] {info.kvp:g} kV, {info.tube_current_ma:g} mA, {info.pulse_ms:g}
       f"at lateral {info.couch_lateral_mm:.1f} mm; blades {info.blades_mm} mm", flush=True)
 os.makedirs(OUTPUT, exist_ok=True)
 ct, origin, spacing = read_volume(os.path.join(case_dir, "ct_def_masked.mha"))   # deformed CT on the CBCT's grid
-if VOXEL_CM is None:
-    VOXEL_CM = float(spacing[0]) / 10.0
+VOXEL_CM = float(spacing[0]) / 10.0   # the last stage's voxel, the final image: the clinical CBCT's
 recon_path = os.path.join(OUTPUT, f"{CASE}_citrus_hu.mha")
 
 if RECONSTRUCT:
@@ -148,11 +144,10 @@ if RECONSTRUCT:
     bowtie, bowtie_source = bowtie_transmission(case_dir, CHANNEL_BIN)
     print(f"[{CASE}] bowtie transmission from {bowtie_source}: {bowtie.min():.3f} to {bowtie.max():.3f}", flush=True)
     field_margin_rows_cm = blade_field_margin_cm(info, geometry)   # the axial blades open past the panel's rows
-    # the volume: at least GRID_WIDTH_CM and the reference volume wide, in whole cm, with floor(extent / voxel) voxels
-    # per axis, so that every stage's grid has the same 1 cm transport cells (they carry the scatter state)
-    width_cm = math.ceil(max(GRID_WIDTH_CM, ct.shape[2] * spacing[0] / 10.0, ct.shape[1] * spacing[1] / 10.0))
-    n_xy = int(width_cm / VOXEL_CM + 1e-6)
-    grid = Grid(shape=(n_xy, n_xy, int(GRID_LENGTH_CM / VOXEL_CM + 1e-6)), delta_voxel=VOXEL_CM)
+    # the volume on the clinical CBCT's voxels, its slices included, at least GRID_WIDTH_CM and the reference volume
+    # wide and GRID_LENGTH_CM long: the result is then copied onto the clinical grid, not interpolated
+    width_cm = max(GRID_WIDTH_CM, ct.shape[2] * spacing[0] / 10.0, ct.shape[1] * spacing[1] / 10.0)
+    grid = aligned_grid(ct.shape, origin, spacing, width_cm, GRID_LENGTH_CM)
     # the couch, a known object: in the scatter scene and the modelled primary, its line integrals removed from the
     # corrected data
     couch_per_cm, couch_mask = couch_attenuation(case_dir, info.couch_top, grid.shape[:2], VOXEL_CM,

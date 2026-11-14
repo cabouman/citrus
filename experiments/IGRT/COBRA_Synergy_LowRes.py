@@ -128,8 +128,7 @@ if RECONSTRUCT:
     measurement_weights = half_fan_weights(geometry)
     if scan.dead is not None:
         measurement_weights = measurement_weights * ~scan.dead
-    # the volume: at least GRID_WIDTH_CM and the reference volume wide, in whole cm, with floor(extent / voxel) voxels
-    # per axis, so that every stage's grid has the same 1 cm transport cells (they carry the scatter state)
+    # the volume: at least GRID_WIDTH_CM and the reference volume wide, in whole cm
     width_cm = math.ceil(max(GRID_WIDTH_CM, ct.shape[2] * spacing[0] / 10.0, ct.shape[1] * spacing[1] / 10.0))
     n_xy = int(width_cm / VOXEL_CM + 1e-6)
     grid = Grid(shape=(n_xy, n_xy, int(GRID_LENGTH_CM / VOXEL_CM + 1e-6)), delta_voxel=VOXEL_CM)
