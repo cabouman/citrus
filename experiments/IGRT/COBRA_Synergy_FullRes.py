@@ -88,8 +88,9 @@ CONE_POLAR_FACTOR = 2                  # the polar directions of the detector pr
 AIR_THRESHOLD = 0.02                   # voxels below this attenuation in 1/cm (a tenth of water's) are air in the
                                        # scatter scene
 MBIR_ITERATIONS_PER_OUTER = 8          # MBIR iterations per outer iteration (one scatter update each)
-# MBIRTORCH's prior on every stage: sharper than its defaults (sharpness 1, T 1), for the detail at full resolution
-MBIR_SHARPNESS, MBIR_T = 1.25, 0.25
+# MBIRTORCH's prior on every stage, picked by eye on the full-resolution images: smoother than its defaults (sharpness 1,
+# T 1), which leave the full-resolution image noisy
+MBIR_SHARPNESS, MBIR_T = -0.25, 1.0
 # Multigrid stages, coarse to fine: (voxel in cm (None: VOXEL_CM), detector rows averaged, channels averaged, view
 # stride, outer iterations), the binning and stride on the loaded data. Each stage starts from the previous stage's
 # volume and scatter state; the last stage is the loaded data on the final grid.
