@@ -5,7 +5,7 @@ warehouse) with CITRUS, compared with the vendor's clinical CBCT and the deforme
 
 | scripts | scanner | cases |
 |---|---|---|
-| `COBRA_TrueBeam_LowRes.py`, `COBRA_TrueBeam_FullRes.py` | TrueBeam, half fan, whole rotation (centre G) | G008, G007 |
+| `COBRA_TrueBeam_LowRes.py`, `COBRA_TrueBeam_FullRes.py` | TrueBeam, half fan, whole rotation (centre G) | G008, G007 (PaxScan 4030CB panel); G042, G138, G025 (RTI4343iL) |
 | `COBRA_Halcyon_LowRes.py`, `COBRA_Halcyon_FullRes.py` | Halcyon, full fan, short scan (centre F) | F015, F003, F041 |
 | `COBRA_Synergy_LowRes.py`, `COBRA_Synergy_FullRes.py` | Elekta Synergy (XVI), half fan, whole rotation (centre C) | C039, C041, C013 |
 

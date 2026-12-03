@@ -37,33 +37,55 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 # ======================================================================================================================
 # 1. Case and parameters
 # ======================================================================================================================
-CASE = "G008"   # G008 or G007
+CASE = "G008"   # PaxScan 4030CB panel: G008, G007; RTI4343iL panel: G042, G138, G025
 
 # The parameters of each case that its metadata does not give.
 CASES = {
-    # couch_top_mm: y in mm of the IGRT couch top's upper surface (CITRUS y, anterior positive), fitted to the rays
-    # through the couch alone at gantry 247-282 deg (a scan of the couch height and lateral position). Scan.xml's
-    # CouchVrt reads -136.2 mm (G008) and -139.3 mm (G007). The lateral position is Scan.xml's CouchLat.
+    # couch_top_mm: y in mm of the IGRT couch top's upper surface (CITRUS y, anterior positive). G008 and G007: fitted
+    # to the rays through the couch alone at gantry 247-282 deg (a scan of the couch height and lateral position);
+    # Scan.xml's CouchVrt reads -136.2 mm (G008) and -139.3 mm (G007). The RTI4343iL cases: from the couch's lower
+    # shell in the clinical CBCT (its median profile within 60 mm of the couch's lateral position), lifted by the
+    # top-to-lower-shell distance of the G008 and G007 fits; the upper shell merges with the patient's back there.
+    # The lateral position is Scan.xml's CouchLat.
     # open_beam_scale: the scan's open beam over the air scans scaled by the mAs (0.1 mAs to the scan's 1.2 mAs),
     # from the air the scan itself measures: in every frame with air beside the patient, the brightest 1% of the
-    # transmission (the pixels chosen in the neighbouring frames, so that their noise does not choose them), fitted
-    # together with the drift below.
+    # transmission (the pixels chosen in the neighbouring frames, so that their noise does not choose them; the rows
+    # and channels next to the panel's edges left out), fitted together with the panel's drift below. G042: with the
+    # drift held fixed.
     "G008": {"couch_top_mm": -140.6, "open_beam_scale": 0.7812},
     "G007": {"couch_top_mm": -143.0, "open_beam_scale": 0.7507},
+    "G042": {"couch_top_mm": -106.5, "open_beam_scale": 0.7279},
+    "G138": {"couch_top_mm": -128.5, "open_beam_scale": 0.7533},
+    # G025's clinical CBCT comes from another acquisition than its projections (its bowel gas and body outline
+    # differ from the projections' FDK, which the deformed CT follows), so its comparison with the clinical CBCT
+    # does not hold; its comparison with the deformed CT does
+    "G025": {"couch_top_mm": -92.8, "open_beam_scale": 0.7466},
 }
 
-# The scanner. Global drift of the PaxScan 4030CB panel over the acquisition, the same on every pixel:
+# The scanner. Global drift of each panel (metadata.yaml's Detector) over the acquisition, the same on every pixel:
 # y = (1 + B (1 - exp(-k / tau_g)) + B_f (1 - exp(-k / tau_f))) x + A (1 - exp(-k / tau_o)), k the frame index
-# (every frame counted), x the counts without drift. Fitted once for the panel, shared by G008 and G007, to their
-# lines measured twice (the conjugate rays of the half-fan overlap and the seam where the rotation closes, with the
+# (every frame counted), x the counts without drift. Fitted once per panel, shared by its cases, to their lines
+# measured twice (the conjugate rays of the half-fan overlap and the seam where the rotation closes, with the
 # scatter-to-primary ratios of this script) and to the open-beam level of every frame with air beside the patient.
-# The fast gain follows the first frames; its time constant sits at the fit's lower bound of 2 frames.
-DRIFT = {"gain_buildup": 0.029912,                 # B
-         "gain_time_constant_frames": 194.98,      # tau_g
-         "fast_gain_buildup": 0.013897,            # B_f
-         "fast_gain_time_constant_frames": 2.0,    # tau_f
-         "offset_buildup_counts": 19.876,          # A
-         "offset_time_constant_frames": 160.60}    # tau_o
+DRIFT = {
+    # fitted to G008 and G007. The fast gain follows the first frames; its time constant sits at the fit's lower
+    # bound of 2 frames.
+    "PaxScan4030CB": {"gain_buildup": 0.029912,                 # B
+                      "gain_time_constant_frames": 194.98,      # tau_g
+                      "fast_gain_buildup": 0.013897,            # B_f
+                      "fast_gain_time_constant_frames": 2.0,    # tau_f
+                      "offset_buildup_counts": 19.876,          # A
+                      "offset_time_constant_frames": 160.60},   # tau_o
+    # fitted to G025 and G138. The gain rises over the first hundred frames and falls slowly after (B negative); the
+    # fast time constant sits at the fit's upper bound of 60 frames and the offset barely builds up (its time constant
+    # at the upper bound).
+    "RTI4343iL": {"gain_buildup": -0.039169,
+                  "gain_time_constant_frames": 833.28,
+                  "fast_gain_buildup": 0.041321,
+                  "fast_gain_time_constant_frames": 60.0,
+                  "offset_buildup_counts": 110.37,
+                  "offset_time_constant_frames": 99996.0},
+}
 # Couch: Varian's couch-top contours (Calibrations/COUCH) filled with one attenuation for the carbon-fibre shell and
 # one for the foam interior, fitted to the couch-only rays of G008 (G007 gives the same values). The shell value is
 # an effective one: its 4-5 mm wall is barely resolved.
@@ -123,7 +145,7 @@ if RECONSTRUCT:
     # ==================================================================================================================
     start = time.time()
     torch.cuda.set_per_process_memory_fraction(GPU_MEMORY_FRACTION)
-    scan: CobraScan = load_scan(info, ROW_BIN, CHANNEL_BIN, VIEW_STRIDE, drift=DRIFT)
+    scan: CobraScan = load_scan(info, ROW_BIN, CHANNEL_BIN, VIEW_STRIDE, drift=DRIFT[info.metadata["Detector"]])
     # the flat field at the scan's open beam: its level, then each row's level from the scan's own air columns (the
     # air scans and the scan cut the beam with different axial blades)
     scan.flat_field *= np.float32(CASES[CASE]["open_beam_scale"])
