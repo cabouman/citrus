@@ -10,6 +10,8 @@ Requirements
 * `xraylib <https://github.com/tschoonj/xraylib>`_ for the Compton and Rayleigh angular distributions and the atomic
   weights (installed as a dependency from its wheels, verified with xraylib 4.2.1).
 * The NIST XCOM photon cross sections, downloaded on first use (below).
+* Optional: `NCrystal <https://github.com/mctools/ncrystal>`_ for neutron CT (``neutron`` extra, verified with
+  NCrystal 4.4.6).
 * Optional: Triton (``triton`` on Linux, ``triton-windows`` on Windows) for the fused GPU kernels.
 
 Nothing is compiled: every dependency installs from wheels.
@@ -24,6 +26,7 @@ Install the package
    pip install .                  # or: pip install -e .   (development); installs MBIRTORCH and xraylib too
    pip install ".[test]"          # with pytest
    pip install ".[gpu]"           # Triton
+   pip install ".[neutron]"       # NCrystal, for neutron CT
 
 The ``gpu`` extra installs ``triton`` on Linux and ``triton-windows`` on Windows.
 ``dev_scripts/create_conda_test_environment.sh`` creates a conda environment ``citrus`` (Python 3.11) with the test
@@ -62,6 +65,15 @@ Reference Data, and publications should cite it (:doc:`citation`).
 The built library is cached in ``$CITRUS_CACHE_DIR`` (default ``~/.cache/citrus``), keyed by the configuration, the
 spectrum, the photon data and the build parameters. Tests that need the real library are skipped when the XCOM data
 are unavailable and nothing is cached.
+
+Neutron data
+------------
+
+A solver with ``SolverConfig(particle="neutron")`` builds its multigroup library from NCrystal
+(``citrus.scatter_solver.neutron_library``): its standard data files cover common crystals, liquids and hydrogenous
+materials, and a material without a file is treated as an amorphous solid of its composition. The library is cached
+in ``$CITRUS_CACHE_DIR`` like the photon library. Photon use does not import NCrystal; the neutron tests are skipped
+without it.
 
 Triton
 ------

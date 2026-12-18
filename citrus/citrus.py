@@ -1716,7 +1716,8 @@ def _apply_grouping_estimates(solver: ScatterSolver, X: Tensor, grid: Grid, conf
             changed).
     """
     solver_config = solver.config
-    if solver_config.group_edges_method != "scattered_fluence" or solver_config.group_edges_kev is not None:
+    if (solver_config.particle != "photon" or solver_config.group_edges_method != "scattered_fluence"
+            or solver_config.group_edges_kev is not None):  # neutron groups follow the spectrum alone
         return {"grouping_object_size_cm": None, "grouping_medium": None, "grouping_applied": False}
     current_size = float(solver_config.grouping_object_size_cm)
     requested = config.grouping_object_size
@@ -1920,8 +1921,9 @@ def _citrus_single(sinogram_counts, I0, angles, grid: Grid, geometry, solver: Sc
             density_models[0] = DensityModel.from_library(solver.library, config.energy_kev)
             library_seconds[0] = time.perf_counter() - t0
             if config.verbose and not built:
-                print(f"[citrus] library built for grouping_object_size_cm = "
-                      f"{solver.config.grouping_object_size_cm:g} in {library_seconds[0]:.1f} s", flush=True)
+                grouping = ("" if solver.config.particle != "photon" else
+                            f" for grouping_object_size_cm = {solver.config.grouping_object_size_cm:g}")
+                print(f"[citrus] library built{grouping} in {library_seconds[0]:.1f} s", flush=True)
             if isinstance(flat_field, Tensor):
                 per_view = flat_field.dim() == 3
                 emission_profile[0] = emission_profile_from_open_field(flat_field, solver, angle_array,

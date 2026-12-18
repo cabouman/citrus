@@ -64,6 +64,9 @@ The LBTE source iteration solver, one module per stage.
 :doc:`api/photon_data`
     The photon data: NIST XCOM cross sections (downloaded on first use) and xraylib angular distributions.
 
+:doc:`api/neutron_library`
+    The neutron multigroup library from NCrystal, neutron spectra and converter screen responses.
+
 :doc:`api/source`
     The source: spectrum, emission profile, collimated field, off-focal emission and beam filter of the focal spot or
     the parallel beam.
@@ -107,6 +110,7 @@ The LBTE source iteration solver, one module per stage.
    api/cross_sections
    api/cross_section_library
    api/photon_data
+   api/neutron_library
    api/source
    api/detector
    api/grid_model

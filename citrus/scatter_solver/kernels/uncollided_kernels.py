@@ -379,24 +379,26 @@ if triton is not None:
         return rh0, rh1, ma, mb, tl.max(rh1) > 0
 
     @triton.jit
-    def _phi_band(phi_ptr, v, vm, V, G: tl.constexpr, GP: tl.constexpr, D: tl.constexpr):
-        """Uncollided fluence of the incoming group of every diagonal of the table, ``phi[g - d, v]`` (0 for g < d).
+    def _phi_band(phi_ptr, v, vm, V, G: tl.constexpr, GP: tl.constexpr, D: tl.constexpr, U: tl.constexpr):
+        """Uncollided fluence of the incoming group of every diagonal of the table, ``phi[g - d + U, v]`` (0 outside
+        the groups).
 
         Args:
             phi_ptr: [G, V] float32 uncollided fluence.
             v: [BLOCK] flat point indices.
             vm: [BLOCK] mask of the valid points.
             V: points.
-            G, GP, D (constexpr): groups, groups padded to a power of two and diagonals of the table.
+            G, GP, D, U (constexpr): groups, groups padded to a power of two, diagonals of the table and the upscatter
+                diagonals among them (``prepared_table``).
 
         Returns:
-            tuple: D [GP, BLOCK] tiles, row g of tile d the fluence of group g - d.
+            tuple: D [GP, BLOCK] tiles, row g of tile d the fluence of group g - d + U.
         """
         go = tl.arange(0, GP)
         phis = ()
         for d in tl.static_range(D):
-            g_in = go - d
-            mask = ((g_in >= 0) & (go < G))[:, None] & vm[None, :]
+            g_in = go - d + U
+            mask = ((g_in >= 0) & (g_in < G) & (go < G))[:, None] & vm[None, :]
             phis = phis + (tl.load(phi_ptr + g_in[:, None] * V + v[None, :], mask=mask, other=0.0),)
         return phis
 
@@ -491,7 +493,7 @@ if triton is not None:
                                 V, C, S, K, N, KM, r0x, r0y, r0z, eta_lo, eta_hi,
                                 G: tl.constexpr, GP: tl.constexpr, KB: tl.constexpr, BLOCK: tl.constexpr,
                                 MT: tl.constexpr, PAIR: tl.constexpr, MAPPED: tl.constexpr, PARALLEL: tl.constexpr,
-                                D: tl.constexpr):
+                                D: tl.constexpr, U: tl.constexpr):
         """First-collision source of BLOCK voxels (program_id 0) for KB directions (program_id 1).
 
         Args:
@@ -536,7 +538,7 @@ if triton is not None:
         rh0, rh1, ma, mb, second = _pair_slots(v, vm, rho_ptr, index_ptr, V, PAIR)
         go = tl.arange(0, GP)
         smask = (go < G)[:, None] & vm[None, :]
-        phis = _phi_band(phi_ptr, v, vm, V, G, GP, D)
+        phis = _phi_band(phi_ptr, v, vm, V, G, GP, D, U)
         for kb in range(KB):
             k = pid_k * KB + kb
             if k < K:
@@ -555,7 +557,7 @@ if triton is not None:
                                        V, C, S, NC, CC, SC, K, N, KM, r0x, r0y, r0z, eta_lo, eta_hi, slope_scale,
                                        G: tl.constexpr, GP: tl.constexpr, KB: tl.constexpr, BLOCK: tl.constexpr,
                                        MT: tl.constexpr, F: tl.constexpr, PAIR: tl.constexpr, MAPPED: tl.constexpr,
-                                       PARALLEL: tl.constexpr, CELL_MAJOR: tl.constexpr, D: tl.constexpr):
+                                       PARALLEL: tl.constexpr, CELL_MAJOR: tl.constexpr, D: tl.constexpr, U: tl.constexpr):
         """Linear-discontinuous moments of the corrected first-collision source of BLOCK transport cells.
 
         For every cell (program_id 0) and KB directions (program_id 1) the source is evaluated at the F^3 quadrature
@@ -610,7 +612,7 @@ if triton is not None:
                     ux, uy, uz = _uncollided_direction(i, j, kk, cm, x_axis_ptr, y_axis_ptr, z_axis_ptr, r0x, r0y,
                                                        r0z, BLOCK, PARALLEL)
                     rh0, rh1, ma, mb, second = _pair_slots(v, cm, rho_ptr, index_ptr, V, PAIR)
-                    phis = _phi_band(phi_ptr, v, cm, V, G, GP, D)
+                    phis = _phi_band(phi_ptr, v, cm, V, G, GP, D, U)
                     acc, cosine = _first_collision_at(v, cm, ux, uy, uz, ox, oy, oz, rh0, rh1, ma, mb, second, rho_ptr,
                                                       phis, table_ptr, map_ptr, V, N, KM, eta_lo, eta_hi, G, GP,
                                                       BLOCK, MT, PAIR, MAPPED, D)
@@ -639,7 +641,7 @@ if triton is not None:
                                      V, C, S, K, N, KM, r0x, r0y, r0z, eta_lo, eta_hi,
                                      G: tl.constexpr, GP: tl.constexpr, BLOCK: tl.constexpr, MT: tl.constexpr,
                                      PAIR: tl.constexpr, MAPPED: tl.constexpr, PARALLEL: tl.constexpr,
-                                     D: tl.constexpr):
+                                     D: tl.constexpr, U: tl.constexpr):
         """Quadrature sums I0, I1, I2 of the first-collision source over all K directions, and its exact moments.
 
         ``I_n = sum_k w_k cosine_k^n S_k`` with ``cosine_k = Omega_UC . omega_k`` (``uncollided.
@@ -688,7 +690,7 @@ if triton is not None:
         I0 = tl.zeros((GP, BLOCK), dtype=tl.float32)
         I1 = tl.zeros((GP, BLOCK), dtype=tl.float32)
         I2 = tl.zeros((GP, BLOCK), dtype=tl.float32)
-        phis = _phi_band(phi_ptr, v, vm, V, G, GP, D)
+        phis = _phi_band(phi_ptr, v, vm, V, G, GP, D, U)
         for k in range(K):
             ox = tl.load(direction_ptr + 3 * k)
             oy = tl.load(direction_ptr + 3 * k + 1)
@@ -716,7 +718,7 @@ if triton is not None:
                                     V, C, S, NC, CC, SC, K, N, KM, r0x, r0y, r0z, eta_lo, eta_hi, dx, dy, dz, NP,
                                     G: tl.constexpr, GP: tl.constexpr, KB: tl.constexpr, BLOCK: tl.constexpr,
                                     MT: tl.constexpr, F: tl.constexpr, PAIR: tl.constexpr, MAPPED: tl.constexpr,
-                                    PARALLEL: tl.constexpr, SIGNAL: tl.constexpr, D: tl.constexpr):
+                                    PARALLEL: tl.constexpr, SIGNAL: tl.constexpr, D: tl.constexpr, U: tl.constexpr):
         """Attenuated total emission of BLOCK quadrature points for KB directions, with the sums of its mean height.
 
         ``e = (S_FC + S_MC,cell) exp(-max(0, tau_cell - mu_t,cell (omega . (r - r_cell))))`` per point and group
@@ -765,7 +767,7 @@ if triton is not None:
         smask = (go < G)[:, None] & vm[None, :]
         gcell = go[:, None] * NC + cell[None, :]
         mu = tl.load(mu_ptr + gcell, mask=smask, other=0.0)
-        phis = _phi_band(phi_ptr, v, vm, V, G, GP, D)
+        phis = _phi_band(phi_ptr, v, vm, V, G, GP, D, U)
         for kb in range(KB):
             k = pid_k * KB + kb
             if k < K:
@@ -814,7 +816,14 @@ def _next_pow2(n: int) -> int:
     return p
 
 
-def prepared_table(library, device: torch.device) -> tuple[Tensor, float, float, Optional[Tensor]]:
+def _has_upscatter(library) -> bool:
+    """``cross_sections.has_upscatter``, imported here because cross_sections imports the kernels."""
+    from ..cross_sections import has_upscatter
+
+    return has_upscatter(library)
+
+
+def prepared_table(library, device: torch.device) -> tuple[Tensor, float, float, Optional[Tensor], int]:
     """Lay out the transfer table of ``library`` for the kernel, cached per table, device and tensor versions.
 
     Args:
@@ -822,10 +831,11 @@ def prepared_table(library, device: torch.device) -> tuple[Tensor, float, float,
         device (torch.device): the CUDA device.
 
     Returns:
-        (table, eta_lo, eta_hi, map): table is the [M, N, D, GP] float32 transfer table in cm^2/g/sr by diagonals,
-        entry [m, n, d, g] the transfer from group g - d to group g at node n (zero for g < d and g >= G), for the D
-        diagonals up to the last one with a nonzero entry (no upscatter); eta_lo and eta_hi the ends of the eta grid;
-        map the [KM] float32 node map (None for a uniform table).
+        (table, eta_lo, eta_hi, map, U): table is the [M, N, D, GP] float32 transfer table in cm^2/g/sr by diagonals,
+        entry [m, n, d, g] the transfer from group g - d + U to group g at node n (zero outside the groups), for the
+        diagonals g_out - g_in = d - U from the first to the last with a nonzero entry; U is the number of upscatter
+        diagonals (0 for photons, whose downscatter-only tables keep the layout of earlier releases); eta_lo and
+        eta_hi the ends of the eta grid; map the [KM] float32 node map (None for a uniform table).
     """
     source_table = library.mu_s_eta
     eta_map = getattr(library, "eta_map", None)
@@ -839,18 +849,22 @@ def prepared_table(library, device: torch.device) -> tuple[Tensor, float, float,
         raise ValueError(f"transfer table must be [M, G, G, N], got {tuple(source_table.shape)}")
     GP = _next_pow2(G)
     t = source_table.to(device=device, dtype=torch.float32)
-    t = t * torch.triu(torch.ones(G, G, device=device, dtype=torch.float32))[None, :, :, None]
-    # the diagonals g_out - g_in = d up to the last one with a nonzero entry (the downscatter band)
+    upscatter = _has_upscatter(library)
+    if not upscatter:
+        t = t * torch.triu(torch.ones(G, G, device=device, dtype=torch.float32))[None, :, :, None]
+    # the diagonals g_out - g_in = d - U from the first to the last with a nonzero entry
     nonzero = (t != 0).any(dim=3).any(dim=0).cpu()
     offsets = torch.arange(G)[None, :] - torch.arange(G)[:, None]
-    D = int(offsets[nonzero].max()) + 1 if bool(nonzero.any()) else 1
+    U = max(0, -int(offsets[nonzero].min())) if upscatter and bool(nonzero.any()) else 0
+    D = int(offsets[nonzero].max()) + 1 + U if bool(nonzero.any()) else 1
     kernel_table = torch.zeros(M, N, D, GP, device=device, dtype=torch.float32)
     for d in range(D):
-        g_out = torch.arange(d, G, device=device)
-        kernel_table[:, :, d, d:G] = t[:, g_out - d, g_out, :].permute(0, 2, 1)
+        k = d - U  # g_out - g_in
+        g_out = torch.arange(max(k, 0), min(G, G + k), device=device)
+        kernel_table[:, :, d, g_out] = t[:, g_out - k, g_out, :].permute(0, 2, 1)
     eta_grid = library.eta_grid.detach().to("cpu", torch.float64)
     kernel_map = None if eta_map is None else eta_map.detach().to(device=device, dtype=torch.float32).contiguous()
-    entry = (kernel_table.contiguous(), float(eta_grid[0]), float(eta_grid[-1]), kernel_map)
+    entry = (kernel_table.contiguous(), float(eta_grid[0]), float(eta_grid[-1]), kernel_map, U)
     table_id = id(source_table)
     if hit is None or hit[0]() is not source_table:
         _TABLES[table_id] = (weakref.ref(source_table, lambda _r, table_id=table_id, tables=_TABLES:
@@ -869,7 +883,8 @@ def prepared_moment_table(library, device: torch.device) -> Tensor:
         device (torch.device): the CUDA device.
 
     Returns:
-        Tensor: [M, G_in, 2, GP] float32 moments in cm^2/g, zero where ``g_out < g_in`` or ``g_out >= G``.
+        Tensor: [M, G_in, 2, GP] float32 moments in cm^2/g, zero where ``g_out >= G`` and, without upscatter, where
+        ``g_out < g_in``.
     """
     source = library.mu_s_l
     key = (str(torch.device(device)), int(source._version), "moments")
@@ -881,7 +896,8 @@ def prepared_moment_table(library, device: torch.device) -> Tensor:
         raise ValueError(f"transfer moments must be [M, G, G, L+1] with L >= 1, got {tuple(source.shape)}")
     GP = _next_pow2(G)
     t = source[..., :2].to(device=device, dtype=torch.float32)
-    t = t * torch.triu(torch.ones(G, G, device=device, dtype=torch.float32))[None, :, :, None]
+    if not _has_upscatter(library):
+        t = t * torch.triu(torch.ones(G, G, device=device, dtype=torch.float32))[None, :, :, None]
     table = torch.zeros(M, G, 2, GP, device=device, dtype=torch.float32)
     table[..., :G] = t.permute(0, 1, 3, 2)
     table = table.contiguous()
@@ -990,7 +1006,7 @@ def _kernel_inputs(library, rho: Tensor, phi_uncollided: Tensor, grid, geometry,
     else:
         rho_flat = pairs.density.to(device=device, dtype=dtype).reshape(2, V).contiguous()
         index_flat = pairs.index.to(device=device, dtype=torch.int32).reshape(2, V).contiguous()
-    table, eta_lo, eta_hi, kernel_map = prepared_table(library, device)
+    table, eta_lo, eta_hi, kernel_map, upscatter_diagonals = prepared_table(library, device)
     x, y, z = grid.axis_coordinates(device, dtype)
     parallel = bool(geometry.is_parallel)
     r0 = geometry.beam_direction(angle) if parallel else geometry.source_position(angle)
@@ -999,7 +1015,7 @@ def _kernel_inputs(library, rho: Tensor, phi_uncollided: Tensor, grid, geometry,
                 KM=2 if kernel_map is None else int(kernel_map.shape[0]), r0=(float(r0[0]), float(r0[1]),
                                                                              float(r0[2])),
                 eta_lo=eta_lo, eta_hi=eta_hi, G=G, GP=_next_pow2(G), MT=int(table.shape[0]), PAIR=pairs is not None,
-                MAPPED=kernel_map is not None, PARALLEL=parallel, D=int(table.shape[2]))
+                MAPPED=kernel_map is not None, PARALLEL=parallel, D=int(table.shape[2]), U=upscatter_diagonals)
 
 
 def first_collision_source(library, rho: Tensor, phi_uncollided: Tensor, grid, geometry, angle: float, omegas: Tensor,
@@ -1032,7 +1048,7 @@ def first_collision_source(library, rho: Tensor, phi_uncollided: Tensor, grid, g
         a["rho"], a["index"], a["phi"], a["x"], a["y"], a["z"], directions, a["table"], a["map"], out,
         V, a["C"], a["S"], K, a["N"], a["KM"], *a["r0"], a["eta_lo"], a["eta_hi"],
         G=a["G"], GP=a["GP"], KB=directions_per_program, BLOCK=BLOCK_V, MT=a["MT"], PAIR=a["PAIR"],
-        MAPPED=a["MAPPED"], D=a["D"], PARALLEL=a["PARALLEL"], num_warps=NUM_WARPS)
+        MAPPED=a["MAPPED"], D=a["D"], U=a["U"], PARALLEL=a["PARALLEL"], num_warps=NUM_WARPS)
     return out
 
 
@@ -1088,7 +1104,7 @@ def first_collision_moments(library, rho: Tensor, phi_uncollided: Tensor, grid, 
         a["rho"], a["index"], a["phi"], a["x"], a["y"], a["z"], directions, a["table"], a["map"], scale_flat,
         beta_flat, out, a["V"], a["C"], a["S"], NC, Cc, Sc, K, a["N"], a["KM"], *a["r0"], a["eta_lo"],
         a["eta_hi"], slope_scale,
-        G=G, GP=a["GP"], KB=1, BLOCK=BLOCK_V, MT=a["MT"], F=f, PAIR=a["PAIR"], MAPPED=a["MAPPED"], D=a["D"],
+        G=G, GP=a["GP"], KB=1, BLOCK=BLOCK_V, MT=a["MT"], F=f, PAIR=a["PAIR"], MAPPED=a["MAPPED"], D=a["D"], U=a["U"],
         PARALLEL=a["PARALLEL"], CELL_MAJOR=bool(cell_major), num_warps=NUM_WARPS)
     return out
 
@@ -1130,7 +1146,7 @@ def first_collision_sums(library, rho: Tensor, phi_uncollided: Tensor, grid, geo
         a["rho"], a["index"], a["phi"], a["x"], a["y"], a["z"], directions, weight, a["table"], a["map"], moments,
         out,
         V, a["C"], a["S"], K, a["N"], a["KM"], *a["r0"], a["eta_lo"], a["eta_hi"],
-        G=G, GP=a["GP"], BLOCK=BLOCK_V, MT=a["MT"], PAIR=a["PAIR"], MAPPED=a["MAPPED"], D=a["D"],
+        G=G, GP=a["GP"], BLOCK=BLOCK_V, MT=a["MT"], PAIR=a["PAIR"], MAPPED=a["MAPPED"], D=a["D"], U=a["U"],
         PARALLEL=a["PARALLEL"], num_warps=NUM_WARPS)
     return out if exact_moments else out[:3]
 
@@ -1201,7 +1217,7 @@ def attenuated_emission(library, rho: Tensor, phi_uncollided: Tensor, grid, geom
         h, weight, out, partial, V, a["C"], a["S"], NC, Cc, Sc, K, a["N"], a["KM"], *a["r0"], a["eta_lo"],
         a["eta_hi"], dx, dy, dz, num_voxel_blocks,
         G=G, GP=a["GP"], KB=directions_per_program, BLOCK=block, MT=a["MT"], F=f, PAIR=a["PAIR"],
-        MAPPED=a["MAPPED"], D=a["D"], PARALLEL=a["PARALLEL"], SIGNAL=signal, num_warps=warps)
+        MAPPED=a["MAPPED"], D=a["D"], U=a["U"], PARALLEL=a["PARALLEL"], SIGNAL=signal, num_warps=warps)
     return out, partial.sum(dim=1)
 
 

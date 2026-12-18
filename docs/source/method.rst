@@ -757,21 +757,28 @@ are too low (cupping in water, dark streaks between bones), and under a bowtie t
 that error along the channels. Two options of ``CitrusConfig`` correct the line integrals of every outer iteration
 before its MBIR iterations, with the solver's own primary model:
 
-* ``hardening_materials``: library materials treated as sources of hardening beyond water. After every scatter
-  update each line integral gets the offset :math:`\ln(P / P_{ref})`, with :math:`P` the solver's polychromatic
-  primary of the current volume and :math:`P_{ref}` the same primary with the path of every listed material replaced
-  by water of the same monoenergetic attenuation at the density model's effective energy, adding
-  :math:`(\mu_m(E_{eff}) / \mu_{water}(E_{eff}))\,P_m` to water's path; the other materials stay. The two primaries
+Both are referenced to one material, ``reference_material``: water by default (the solver's one material when its
+materials are one material, or one material and air), or another library material, such as the metal of a part or the
+bulk mineral of a neutron sample.
+
+* ``hardening_materials``: library materials treated as sources of hardening beyond the reference. After every
+  scatter update each line integral gets the offset :math:`\ln(P / P_{ref})`, with :math:`P` the solver's
+  polychromatic primary of the current volume and :math:`P_{ref}` the same primary with the path of every listed
+  material replaced by the reference material of the same monoenergetic attenuation at the density model's effective
+  energy, adding :math:`(\mu_m(E_{eff}) / \mu_{ref}(E_{eff}))\,P_m` to the reference's path; the other materials
+  stay. The two primaries
   share the projections of the scatter update, and the beam filter is in both. After the offset the data look like
-  data of the volume with the listed materials made of water.
-* ``beam_hardening_correction``: the water linearization of every pixel (``water_linearization``). For each pixel
-  the solver's primary signal :math:`S_p(L)` through water thicknesses :math:`L` (up to 60 cm, with the source's
-  filter, the detector and the grid; the emission profile cancels) gives water's polychromatic line integral
-  :math:`-\ln(S_p(L) / S_p(0))`, and a line integral is mapped to :math:`\mu_{water}(E_{eff})\,L`, :math:`L`
-  interpolated linearly in the pixel's table and continued with its end segments. The table depends on the pixel
+  data of the volume with the listed materials made of the reference material.
+* ``beam_hardening_correction``: the linearization of every pixel to the reference material
+  (``water_linearization``). For each pixel the solver's primary signal :math:`S_p(L)` through thicknesses :math:`L`
+  of the reference (water up to 60 cm, another material up to the grid's diagonal, a neutron table up to a line
+  integral of 30; with the source's filter, the detector and the grid; the emission profile cancels) gives its
+  polychromatic line integral :math:`-\ln(S_p(L) / S_p(0))`, and a line integral is mapped to
+  :math:`\mu_{ref}(E_{eff})\,L`, :math:`L` interpolated linearly in the pixel's table and continued with its end
+  segments. The table depends on the pixel
   through the filter's thickness and the incidence angle, not on the view of a circular or helical scan.
 
-The offset comes first, so that the water linearization applies to water-like data. ``mbir_recon`` takes the water
+The offset comes first, so that the linearization applies to data of the reference material. ``mbir_recon`` takes the
 linearization too, given the solver of the scanner (``solver=``); the offset needs the solver's primary of the current
 volume and belongs to the CITRUS loop. Synthetic data (``synthesize_cone_beam_data``) have the primary of the
 solver's polychromatic transmission, with these effects.
@@ -985,6 +992,33 @@ whole rotations (fan angle 0, above; over 180 degrees they are all one); the def
 (``view_angles``) is 180 degrees.
 The sparse-view interpolation runs along the arc of such a scan, as for a short cone-beam scan: the views at
 :math:`\beta` and :math:`\beta + \pi` see the object from opposite sides of the panel, so their scatter differs.
+
+Neutron beams
+~~~~~~~~~~~~~
+
+With ``SolverConfig(particle="neutron")`` the solver transports thermal and cold neutrons. Nothing in the transport,
+the uncollided rays, the scatter image or the loop depends on the particle: they take a multigroup library, and the
+neutron library (``neutron_library.build_neutron_library``) fills the same container from NCrystal. Energies stay in
+keV inside the library. What differs is in the library:
+
+* the groups are log-spaced from the low end of the spectrum to its high end, and at least to five times the thermal
+  energy at room temperature, since neutrons that scatter in the sample gain energy from its atoms;
+* coherent elastic (Bragg) scattering of a polycrystal is computed from its reflection list: a reflection of
+  interplanar spacing :math:`d` scatters a neutron of wavelength :math:`\lambda < 2d` at the fixed cosine
+  :math:`\mu = 1 - \lambda^2 / 2d^2`, with the cross section
+  :math:`\sigma = \lambda^2 / (2 V n) \sum_{2d > \lambda} m\, d\, |F|^2`; it is averaged over sub-energies of
+  every fine bin, so the Bragg edges fall inside the groups;
+* incoherent elastic and inelastic scattering (bound hydrogen, phonons) are sampled with NCrystal per fine energy and
+  binned into the group transfer and its Legendre and angular tables. The transfer has entries above the diagonal
+  (downscatter) and below it (upscatter); the first-collision kernels take the upscatter diagonals, so source
+  iteration couples every group with every other;
+* absorption takes the place of photoabsorption, deposited locally; the loop's air threshold uses the neutron cross
+  sections, and the photon rule that sets the energy groups from the object size is not applied.
+
+The source carries the beam's spectrum on either geometry (a parallel beam at a beamline), and the detector response
+is the absorption probability of a converter screen, :math:`1 - \exp(-\Sigma_a(E)\, t / \cos\theta)` for a screen
+of thickness :math:`t` (6LiF/ZnS or Gd2O2S; the gadolinium resonances are not included). Texture (preferred orientation
+of the grains) is not modeled: the scattering of a polycrystal is that of a random powder.
 
 MBIR resume
 ~~~~~~~~~~~

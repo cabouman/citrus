@@ -21,7 +21,7 @@ import torch
 from torch import Tensor
 
 from .scatter_solver.config import SolverConfig
-from .scatter_solver.cross_sections import MATERIALS, Material, MultigroupLibrary, material_index
+from .scatter_solver.cross_sections import MATERIALS, Material, MultigroupLibrary, is_neutron_library, material_index
 from .scatter_solver.detector import DetectorResponse, GridResponse, ideal_counting_response, no_grid
 from .scatter_solver.source import SourceModel
 from .scatter_solver.geometry import ConeGeometry, Grid, ParallelGeometry, device_tensor
@@ -863,7 +863,8 @@ def air_water_threshold(reference: Union[MultigroupLibrary, ScatterSolver],
     """Attenuation midway between the nominal attenuations of air and water at E_eff, the threshold of ``object_mask``.
 
     A library without an air row counts air as 0 and takes water from the catalogue if it has no water row; a lazy
-    solver takes both from the photon data (``cross_section_library.mass_attenuation_preview``) without a build.
+    photon solver takes both from the photon data (``cross_section_library.mass_attenuation_preview``) without a
+    build, a lazy neutron solver builds its library.
 
     Args:
         reference (MultigroupLibrary or ScatterSolver): library, or solver whose library (built or not) is used.
@@ -875,7 +876,7 @@ def air_water_threshold(reference: Union[MultigroupLibrary, ScatterSolver],
     from .scatter_solver.cross_sections import MATERIAL_CATALOGUE
 
     if isinstance(reference, ScatterSolver):
-        if not reference.library_built:
+        if not reference.library_built and reference.config.particle == "photon":
             from .scatter_solver.cross_section_library import mass_attenuation_preview
 
             _, mass = mass_attenuation_preview(reference.config, ("air", "water"), reference.spectrum,
@@ -889,6 +890,10 @@ def air_water_threshold(reference: Union[MultigroupLibrary, ScatterSolver],
     air = float(attenuation[names.index("air")]) if "air" in names else 0.0
     if "water" in names:
         water = float(attenuation[names.index("water")])
+    elif is_neutron_library(library):
+        from .scatter_solver.neutron_library import neutron_mass_attenuation
+
+        water = float(MATERIAL_CATALOGUE["water"][0] * neutron_mass_attenuation("water", energy))
     else:
         from .scatter_solver.cross_section_library import mass_attenuation_preview
 
@@ -918,8 +923,8 @@ def _reference_attenuation(reference: Union[MultigroupLibrary, ScatterSolver],
                            energy_kev: Optional[float]) -> tuple[tuple[str, ...], np.ndarray, np.ndarray, float]:
     """Nominal densities and mass attenuations of the reference materials of a library or a solver.
 
-    A lazy solver takes the nominal densities of its materials (catalogue or ``Material`` definitions) and
-    ``cross_section_library.mass_attenuation_preview``, without a build.
+    A lazy photon solver takes the nominal densities of its materials (catalogue or ``Material`` definitions) and
+    ``cross_section_library.mass_attenuation_preview``, without a build; a lazy neutron solver builds its library.
 
     Args:
         reference (MultigroupLibrary or ScatterSolver): library or solver.
@@ -931,7 +936,7 @@ def _reference_attenuation(reference: Union[MultigroupLibrary, ScatterSolver],
     """
     from .scatter_solver.cross_sections import material_definition
 
-    if isinstance(reference, ScatterSolver) and not reference.library_built:
+    if isinstance(reference, ScatterSolver) and not reference.library_built and reference.config.particle == "photon":
         from .scatter_solver.cross_section_library import mass_attenuation_preview
 
         names = reference.materials
@@ -1378,7 +1383,8 @@ def _set_grouping_object_size(solver: ScatterSolver, densities, grid: Grid, ener
         float: grouping object size in cm in the solver's config afterwards.
     """
     config = solver.config
-    if solver.library_built or config.group_edges_method != "scattered_fluence" or config.group_edges_kev is not None:
+    if (solver.library_built or config.particle != "photon" or config.group_edges_method != "scattered_fluence"
+            or config.group_edges_kev is not None):
         return float(config.grouping_object_size_cm)
     from .scatter_solver.cross_section_library import mass_attenuation_preview
 

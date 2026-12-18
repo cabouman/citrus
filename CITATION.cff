@@ -9,8 +9,8 @@ authors:
     given-names: Gregery T.
   - family-names: Bouman
     given-names: Charles A.
-version: 0.29.0
-date-released: 2026-11-12
+version: 0.30.0
+date-released: 2026-12-18
 url: "https://purduecitrus.readthedocs.io"
 repository-code: "https://github.com/cabouman/citrus"
 license: BSD-3-Clause

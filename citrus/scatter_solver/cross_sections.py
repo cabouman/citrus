@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import math
 import re
+import weakref
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Callable, Mapping, Optional, Sequence, Union
@@ -323,11 +324,16 @@ class Material:
         density (float): nominal density in g/cm^3, > 0.
         composition (str): composition in the syntax of ``parse_formula``: a chemical formula (``"C2H4"``) or mass
             fractions of formulas, elements and catalogue materials (``"0.99*water + 0.01*I"``).
+        neutron_data (str or None): NCrystal configuration string of the material for neutron libraries (for example
+            ``"stdlib::SiO2-alpha_sg154_AlphaQuartz.ncmat"``), which carries its crystal structure, chemical binding
+            and isotopes. Photon libraries ignore it. Defaults to None: a neutron library then uses
+            ``neutron_library.NEUTRON_DATA`` for the name, or else an amorphous solid of the composition.
     """
 
     name: str
     density: float
     composition: str
+    neutron_data: Optional[str] = None
 
     def __post_init__(self) -> None:
         """Store the density as a float and check the definition.
@@ -351,22 +357,32 @@ class Material:
             parse_formula(self.composition)
         except ValueError as exc:
             raise ValueError(f"material {self.name!r}: {exc}") from None
-        if self.name in MATERIAL_CATALOGUE and not self.is_catalogue_entry():
+        if self.name in MATERIAL_CATALOGUE and not self._matches_catalogue():
             density, composition = MATERIAL_CATALOGUE[self.name]
             raise ValueError(f"material name {self.name!r} is a catalogue material ({density} g/cm^3, "
                              f"{composition!r}); give a different definition another name")
 
-    def is_catalogue_entry(self) -> bool:
-        """Whether the definition is a catalogue entry: same name, density and composition (spaces ignored).
+    def __repr__(self) -> str:
+        """The dataclass repr, with ``neutron_data`` only when it is set."""
+        extra = "" if self.neutron_data is None else f", neutron_data={self.neutron_data!r}"
+        return f"Material(name={self.name!r}, density={self.density!r}, composition={self.composition!r}{extra})"
 
-        Returns:
-            bool: True for a copy of a ``MATERIAL_CATALOGUE`` entry.
-        """
+    def _matches_catalogue(self) -> bool:
+        """Whether name, density and composition (spaces ignored) are those of a ``MATERIAL_CATALOGUE`` entry."""
         if self.name not in MATERIAL_CATALOGUE:
             return False
         density, composition = MATERIAL_CATALOGUE[self.name]
         return (self.density == float(density)
                 and self.composition.replace(" ", "") == composition.replace(" ", ""))
+
+    def is_catalogue_entry(self) -> bool:
+        """Whether the definition is a catalogue entry: same name, density and composition (spaces ignored) and no
+        neutron data of its own.
+
+        Returns:
+            bool: True for a copy of a ``MATERIAL_CATALOGUE`` entry.
+        """
+        return self.neutron_data is None and self._matches_catalogue()
 
 
 MaterialEntry = Union[str, Material]  # a catalogue name or a user-defined material
@@ -758,6 +774,45 @@ def material_pairs_if_compact(rho: Tensor) -> Optional[MaterialPairs]:
 
 
 # ---- per-voxel coefficients from density maps ----------------------------------------------------
+
+# neutron imaging spectra lie below 1 eV, x-ray spectra above 1 keV
+NEUTRON_ENERGY_LIMIT_KEV = 1e-2
+
+
+def is_neutron_library(library: MultigroupLibrary) -> bool:
+    """Whether a library describes neutrons (``neutron_library``): its top group edge lies below 10 eV.
+
+    Args:
+        library (MultigroupLibrary): the library.
+
+    Returns:
+        bool: True for a neutron library.
+    """
+    return float(library.group_edges[0]) < NEUTRON_ENERGY_LIMIT_KEV
+
+
+def has_upscatter(library: MultigroupLibrary) -> bool:
+    """Whether any transfer goes to a higher-energy group (``g_out < g_in``), as thermal neutrons do; photon
+    libraries only scatter down.
+
+    Args:
+        library (MultigroupLibrary): the library.
+
+    Returns:
+        bool: True when ``mu_s_l[..., 0]`` has a nonzero entry below the diagonal.
+    """
+    moments = library.mu_s_l
+    cached = _UPSCATTER.get(id(moments))
+    if cached is not None and cached[0]() is moments and cached[1] == moments._version:
+        return cached[2]
+    result = bool((moments[..., 0].abs().sum(0).tril(-1) > 0).any())  # once per tensor: a device sync on the GPU
+    key = id(moments)
+    _UPSCATTER[key] = (weakref.ref(moments, lambda _r, key=key: _UPSCATTER.pop(key, None)), moments._version, result)
+    return result
+
+
+_UPSCATTER: dict = {}  # id(mu_s_l) -> (weak reference, tensor version, has upscatter)
+
 
 def mu_t_volume(library: MultigroupLibrary, rho: Tensor) -> Tensor:
     """Return the total attenuation per group on a grid.

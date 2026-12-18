@@ -1,7 +1,7 @@
 # citrus
 
-**CITRUS** (Coupled Iterative Tomographic reconstruction and Recursively-Updated Scatter) reconstructs X-ray CT
-volumes (cone-beam scans on flat or curved panels, circular or helical, and parallel-beam scans) from
+**CITRUS** (Coupled Iterative Tomographic reconstruction and Recursively-Updated Scatter) reconstructs X-ray and
+neutron CT volumes (cone-beam scans on flat or curved panels, circular or helical, and parallel-beam scans) from
 scatter-contaminated projections by iterating model-based iterative reconstruction (MBIR, via
 [MBIRTORCH](https://github.com/cabouman/mbirtorch)) and a deterministic scatter solver for the linear Boltzmann
 transport equation (LBTE) **jointly**: every outer iteration refreshes the scatter estimate with one source-iteration
@@ -39,9 +39,9 @@ iteration.
 
 ## The scatter solver
 
-`citrus.scatter_solver` is a deterministic LBTE solver for kV and MV photons: multigroup in energy (cross sections of
-NIST XCOM, Compton and Rayleigh angular distributions of xraylib), discrete ordinates in angle with real spherical
-harmonics, linear-discontinuous finite elements on a grid of transport cells swept in wavefront order, an analytic
+`citrus.scatter_solver` is a deterministic LBTE solver for kV and MV photons and for thermal and cold neutrons:
+multigroup in energy (for photons, cross sections of NIST XCOM and Compton and Rayleigh angular distributions of
+xraylib), discrete ordinates in angle with real spherical harmonics, linear-discontinuous finite elements on a grid of transport cells swept in wavefront order, an analytic
 (exact-in-energy) uncollided fluence and first-collision source on a few quadrature points per cell, source iteration
 over collision order, and a collapsed-cone projection of the last-collided source onto the detector with a finite-cone
 footprint, detector and anti-scatter-grid responses. It runs in PyTorch with fused Triton kernels (ray tracing,
@@ -54,9 +54,18 @@ source may open its field past the panel, emit off-focal radiation and carry an 
 open field (the heel effect) and a beam filter whose thickness varies per direction (a bowtie); the detector response
 and an anti-scatter grid (septa along one or both panel directions) are built from material data.
 
-For measured scans the loop also linearizes the beam hardening per pixel with the solver's own primary model, takes
-objects known in advance such as the patient couch, takes MBIR measurement weights (uniform by default) and can run as
-multigrid stages, coarse voxels on binned data first. `experiments/IGRT/` reconstructs clinical pelvis CBCT scans of
+For neutrons (`SolverConfig(particle="neutron")`) the multigroup library is built from
+[NCrystal](https://github.com/mctools/ncrystal): Bragg scattering of polycrystals from their reflection lists,
+incoherent elastic and inelastic scattering (bound hydrogen, phonons) with transfers up and down in energy, and
+absorption. A material takes an NCrystal configuration (`Material.neutron_data`), a known name, or an amorphous solid
+of its composition. The source is a white beam (a Maxwellian, or a measured wavelength spectrum) and the detector a
+converter screen (6LiF/ZnS or Gd2O2S, `neutron_screen_response`); the rest of the solver and the loop are shared with
+photons.
+
+For measured scans the loop also linearizes the beam hardening per pixel with the solver's own primary model,
+referenced to water or to another material of the object (`reference_material`), takes objects known in advance such
+as the patient couch, takes MBIR measurement weights (uniform by default) and can run as multigrid stages, coarse
+voxels on binned data first. `experiments/IGRT/` reconstructs clinical pelvis CBCT scans of
 three scanners from the COBRA2026 dataset with these options.
 
 ## Installation
@@ -66,6 +75,7 @@ git clone git@github.com:cabouman/citrus.git
 cd citrus
 pip install .                  # numpy, scipy, torch, matplotlib, mbirtorch, xraylib
 pip install ".[gpu]"           # optional: Triton (see below)
+pip install ".[neutron]"       # optional: NCrystal, for neutron CT
 ```
 
 Install PyTorch first if you need a specific CUDA build. Every dependency installs from wheels; nothing is compiled.
@@ -78,6 +88,8 @@ Install PyTorch first if you need a specific CUDA build. Every dependency instal
   access download that file elsewhere and set `CITRUS_XCOM_ARCHIVE` to its path (or to the folder it unpacks to).
   Without the XCOM data the cross-section library cannot be built (a cached library still loads); the test suite uses
   a synthetic library and skips the tests that need the real one.
+- **Neutron data** (`neutron` extra). The neutron library is built from NCrystal (`ncrystal` on PyPI) and its
+  standard data files, and cached like the photon library. Photon use does not need it.
 - **Triton** (`gpu` extra: `triton` on Linux, `triton-windows` on Windows) enables the fused kernels on CUDA. Without
   it, or on the CPU, the PyTorch reference paths are used automatically (`CITRUS_DISABLE_TRITON=1` forces them).
 
@@ -93,6 +105,7 @@ python demo/basic/demo_basic_1_scatter_solver.py         # the scatter solver on
 python demo/basic/demo_basic_2_parallel_beam.py          # a monoenergetic parallel beam (synchrotron CT), air gap
 python demo/basic/demo_basic_3_cone_beam.py              # a short circular cone-beam scan, 125 kVp (6 MV, grid options)
 python demo/basic/demo_basic_4_custom_materials.py       # user-defined materials: iodine contrast, dental amalgam
+python demo/basic/demo_basic_5_neutron.py                # neutron CT of a fossil in a white thermal beam (NCrystal)
 python demo/advanced/demo_advanced_1_custom_callbacks.py # convergence curves recorded with the callbacks
 python demo/advanced/demo_advanced_2_helical_cone.py     # a helical scan on a curved detector behind a CT-style grid
 python demo/advanced/demo_advanced_3_custom_schedules.py # CITRUS against other scatter schedules, built step by step
@@ -147,7 +160,7 @@ Please cite the software when referencing this package.
   title = {citrus},
   author = {Jordan Houri and Gregery T. Buzzard and Charles A. Bouman},
   howpublished = {Software library available from \url{https://github.com/cabouman/citrus}},
-  note = {Version 0.28.0},
+  note = {Version 0.30.0},
   year = 2026
 }
 ```
@@ -158,4 +171,6 @@ citation from `CITATION.cff`.
 The photon data come from NIST XCOM (M.J. Berger, J.H. Hubbell, S.M. Seltzer, J. Chang, J.S. Coursey, R. Sukumar,
 D.S. Zucker and K. Olsen, *XCOM: Photon Cross Sections Database*, NIST Standard Reference Database 8,
 https://physics.nist.gov/xcom) and xraylib (T. Schoonjans et al., *The xraylib library for X-ray-matter interactions.
-Recent developments*, Spectrochimica Acta Part B 66, 776-784 (2011)); please cite them too.
+Recent developments*, Spectrochimica Acta Part B 66, 776-784 (2011)); please cite them too. The neutron data come
+from NCrystal (X.-X. Cai and T. Kittelmann, *NCrystal: A library for thermal neutron transport*, Computer Physics
+Communications 246, 106851 (2020)).

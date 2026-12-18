@@ -16,8 +16,8 @@ from typing import Optional, Sequence, Union
 import torch
 from torch import Tensor
 
-from .cross_sections import (MaterialPairs, MultigroupLibrary, group_transmission, material_pairs_if_compact,
-                             transfer_eta_at, transfer_eta_at_pairs)
+from .cross_sections import (MaterialPairs, MultigroupLibrary, group_transmission, has_upscatter,
+                             material_pairs_if_compact, transfer_eta_at, transfer_eta_at_pairs)
 from .geometry import ConeGeometry, Grid, device_tensor
 from .kernels import uncollided_kernels
 from .ray_tracing import Projectors
@@ -197,12 +197,21 @@ def uncollided_from_path_lengths(library: MultigroupLibrary, path_lengths: Tenso
     return transmission.mul_((b / distance_squared)[None])
 
 
+def _transfer_mask(library: MultigroupLibrary, G: int, device, dtype) -> Tensor:
+    """[G_in, G_out] mask of the first-collision transfer: the downscatter pairs (``g_out >= g_in``) of a library
+    without upscatter (photons), every pair for one with upscatter (thermal neutrons)."""
+    if has_upscatter(library):
+        return torch.ones(G, G, device=device, dtype=dtype)
+    return torch.triu(torch.ones(G, G, device=device, dtype=dtype))
+
+
 def first_collision_source_at_directions(library: MultigroupLibrary, rho: Tensor, phi_uncollided: Tensor, grid: Grid,
                                          geometry: ConeGeometry, angle: float, omegas: Tensor, chunk: int = 4,
                                          backend: str = "auto", pairs: PairsArgument = None) -> Tensor:
     """First-collision source at every voxel center of ``grid`` for each direction.
 
-    ``S_FC,g(r, omega_k) = sum_{g' <= g} mu_s^{g'->g}(r; Omega_UC(r) . omega_k) phi_UC,g'(r)``, downscatter only.
+    ``S_FC,g(r, omega_k) = sum_{g'} mu_s^{g'->g}(r; Omega_UC(r) . omega_k) phi_UC,g'(r)``, over the downscatter
+    pairs ``g' <= g`` unless the library scatters up (neutrons).
 
     Args:
         library (MultigroupLibrary): cross-section library with the angular transfer table.
@@ -258,7 +267,7 @@ def _first_collision_source_torch(library: MultigroupLibrary, rho: Tensor, phi_u
     K = omegas.shape[0]
     G = phi_uncollided.shape[0]
     omega_uncollided = primary_directions_to_voxels(grid, geometry, angle, device, dtype)  # [R, C, S, 3]
-    downscatter = torch.triu(torch.ones(G, G, device=device, dtype=dtype))  # [g_in, g_out], 1 where g_out >= g_in
+    downscatter = _transfer_mask(library, G, device, dtype)  # [g_in, g_out]
     out = torch.empty(K, G, *phi_uncollided.shape[1:], device=device, dtype=dtype)
     M = rho.shape[0]
     for start in range(0, K, max(1, int(chunk))):
@@ -297,7 +306,7 @@ def _first_collision_source_torch_pairs(library: MultigroupLibrary, pairs: Mater
     K = omegas.shape[0]
     G = phi_uncollided.shape[0]
     omega_uncollided = primary_directions_to_voxels(grid, geometry, angle, device, dtype)  # [R, C, S, 3]
-    downscatter = torch.triu(torch.ones(G, G, device=device, dtype=dtype))
+    downscatter = _transfer_mask(library, G, device, dtype)
     out = torch.empty(K, G, *phi_uncollided.shape[1:], device=device, dtype=dtype)
     for start in range(0, K, max(1, int(chunk))):
         directions = omegas[start:start + chunk]
@@ -374,7 +383,7 @@ def first_collision_exact_moments(library: MultigroupLibrary, rho: Tensor, phi_u
     device, dtype = phi_uncollided.device, phi_uncollided.dtype
     G = phi_uncollided.shape[0]
     transfer = library.mu_s_l[..., :l_max + 1].to(device=device, dtype=dtype)  # [M, Gi, Go, l]
-    downscatter = torch.triu(torch.ones(G, G, device=device, dtype=dtype))
+    downscatter = _transfer_mask(library, G, device, dtype)
     return torch.einsum("mabl,ab,m...,a...->lb...", transfer, downscatter, rho.to(device=device, dtype=dtype),
                         phi_uncollided)
 
