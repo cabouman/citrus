@@ -1,11 +1,12 @@
 @echo off
-rem Runs neutron_g4 (or %APP%, e.g. set APP=neutron_ct_g4) with the Geant4 11.1.1 data and NCrystal (the user environment points at an old 10.7.3 install).
+rem Runs neutron_g4 (or %APP%, e.g. set APP=neutron_ct_g4) with the Geant4 11.1.1 data sets and NCrystal; paths as
+rem in build.bat (G4_INSTALL, NCRYSTAL_PYTHON, from the environment or local_env.bat).
 rem   run.bat <scene_dir> <histories> <seed> <out_prefix> [first_view num_views]
 setlocal
-set G4BASE=D:\Documents\Geant4\Windows\geant4-v11.1.1-install
-set NCLIB=C:\Users\jorda\miniconda3\Scripts
-set "PATH=%G4BASE%\bin;%NCLIB%;%PATH%"
-set G4DATA=%G4BASE%\share\Geant4\data
+if exist "%~dp0local_env.bat" call "%~dp0local_env.bat"
+if "%G4_INSTALL%"=="" ( echo set G4_INSTALL to the Geant4 install prefix & exit /b 1 )
+set "PATH=%G4_INSTALL%\bin;%NCRYSTAL_PYTHON%\Scripts;%PATH%"
+set G4DATA=%G4_INSTALL%\share\Geant4\data
 set G4LEDATA=%G4DATA%\G4EMLOW8.2
 set G4LEVELGAMMADATA=%G4DATA%\PhotonEvaporation5.7
 set G4RADIOACTIVEDATA=%G4DATA%\RadioactiveDecay5.6
