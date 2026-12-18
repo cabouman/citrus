@@ -71,12 +71,13 @@ def build_solver_library(config: SolverConfig, spectrum, cache_dir: Optional[str
                          materials=None) -> MultigroupLibrary:
     """Build (or load from the cache) the multigroup cross-section library of a solver configuration.
 
-    Needs the photon data (``photon_data``).
+    Photon libraries need the photon data (``photon_data``), neutron libraries (``config.particle == "neutron"``)
+    NCrystal (``neutron_library``).
 
     Args:
         config (SolverConfig): the solver configuration.
-        spectrum (tuple): (energies [K] in keV, photon density per keV [K]) of the source; one node is a monoenergetic
-            line (``cross_section_library.monoenergetic_spectrum``).
+        spectrum (tuple): (energies [K] in keV, particle density per keV [K]) of the source; one node is a
+            monoenergetic line (``cross_section_library.monoenergetic_spectrum``).
         cache_dir (str, optional): cache directory; "default" is ``cross_section_library.default_cache_dir()`` and None
             disables the cache. Defaults to "default".
         materials (list, optional): (name, nominal density, formula) per material, overriding ``config.materials``.
@@ -85,6 +86,10 @@ def build_solver_library(config: SolverConfig, spectrum, cache_dir: Optional[str
     Returns:
         MultigroupLibrary: float64 CPU library, its materials sorted by nominal attenuation.
     """
+    if config.particle == "neutron":
+        from .neutron_library import build_neutron_library  # lazy: NCrystal is only needed here
+
+        return build_neutron_library(config, spectrum, cache_dir, materials=materials)
     from .cross_section_library import build_library  # lazy: the photon data are only needed here
 
     if materials is None:
@@ -466,6 +471,11 @@ class ScatterSolver:
         """Names of the library's materials in library order, known without building a lazy library."""
         if self._library is not None:
             return tuple(self._library.materials)
+        if self._materials is None and self._config.particle == "neutron":
+            from .neutron_library import neutron_material_order
+
+            entries, _ = neutron_material_order(self._config, self.spectrum)
+            self._materials = tuple(e if isinstance(e, str) else e.name for e in entries)
         if self._materials is None:
             from .cross_section_library import resolve_backend, sort_material_table, spectrum_arrays
 
@@ -1349,13 +1359,17 @@ class WaterLinearization:
         return out.reshape(shape)
 
 
+NEUTRON_MAX_WATER_LINE_INTEGRAL = 30.0  # last water line integral of a neutron linearization table
+
+
 def water_linearization(solver: ScatterSolver, energy_kev: Optional[float] = None, max_thickness_cm: float = 60.0,
                         num_thicknesses: int = 61, angle: float = 0.0) -> WaterLinearization:
     """Per-pixel water linearization of the solver's primary model (``WaterLinearization``).
 
     The tables are the solver's primary signal through water thicknesses from 0 to ``max_thickness_cm`` with its source
     (beam filter included; the emission profile cancels in the ratio and is left out), detector and grid responses;
-    the target is water's attenuation at ``energy_kev``. The library must hold water.
+    the target is water's attenuation at ``energy_kev``. The library must hold water. For neutrons, which water stops
+    within centimeters, the tables end where water's line integral reaches ``NEUTRON_MAX_WATER_LINE_INTEGRAL``.
 
     Args:
         solver (ScatterSolver): the scatter solver; a lazy library is built here.
@@ -1370,7 +1384,7 @@ def water_linearization(solver: ScatterSolver, energy_kev: Optional[float] = Non
         WaterLinearization: the map.
     """
     from ..utilities import effective_energy, mass_attenuation_at
-    from .cross_sections import material_index
+    from .cross_sections import is_neutron_library, material_index
 
     if int(num_thicknesses) < 2 or not float(max_thickness_cm) > 0:
         raise ValueError("water_linearization needs num_thicknesses >= 2 and max_thickness_cm > 0")
@@ -1379,6 +1393,8 @@ def water_linearization(solver: ScatterSolver, energy_kev: Optional[float] = Non
     density = float(library.nominal_density[water])
     energy = effective_energy(library) if energy_kev is None else float(energy_kev)
     attenuation = float(mass_attenuation_at(library, energy)[water]) * density
+    if is_neutron_library(library):
+        max_thickness_cm = min(float(max_thickness_cm), NEUTRON_MAX_WATER_LINE_INTEGRAL / attenuation)
     source = replace(solver.source, emission_profile=None, emission_profile_angles=None)
     rows, channels = solver.geometry.image_shape
     nodes = torch.linspace(0.0, float(max_thickness_cm), int(num_thicknesses), dtype=torch.float64)

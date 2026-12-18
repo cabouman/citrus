@@ -25,6 +25,9 @@ class SolverConfig:
     ``materials`` as a tuple in which a ``Material`` that copies a catalogue entry becomes the catalogue name.
 
     Attributes:
+        particle (str): "photon" (x-ray CT) or "neutron" (thermal and cold neutron imaging, ``neutron_library``).
+            Neutron libraries take their groups from the spectrum (``neutron_library.neutron_group_edges``) and ignore
+            the photon grouping fields and ``energy_min_kev``. Defaults to "photon".
         num_groups (int): number of energy groups G. Defaults to 6.
         group_edges_kev (Sequence[float] or None): explicit descending group edges in keV, num_groups + 1 values.
             Defaults to None, the edges of ``group_edges_method``.
@@ -63,6 +66,7 @@ class SolverConfig:
     """
 
     # --- energy -----------------------------------------------------------------------------
+    particle: Literal["photon", "neutron"] = "photon"
     num_groups: int = 6
     group_edges_kev: Sequence[float] | None = None
     group_edges_method: Literal["scattered_fluence", "equal_fluence", "log"] = "scattered_fluence"
@@ -123,9 +127,17 @@ class SolverConfig:
         """Field values of the configuration.
 
         Returns:
-            dict: ``dataclasses.asdict`` of the configuration.
+            dict: ``dataclasses.asdict`` of the configuration, without the neutron fields at their photon defaults
+            (``particle`` "photon", ``Material.neutron_data`` None), so photon records keep their earlier form.
         """
-        return asdict(self)
+        out = asdict(self)
+        if out["particle"] == "photon":
+            del out["particle"]
+        if isinstance(out["materials"], (list, tuple)):
+            out["materials"] = type(out["materials"])(
+                {k: v for k, v in m.items() if not (k == "neutron_data" and v is None)} if isinstance(m, dict) else m
+                for m in out["materials"])
+        return out
 
     def quadrature_points(self, fine_voxel_cm: float) -> int:
         """Quadrature points per axis per transport cell for fine voxels of a given largest edge.
@@ -180,6 +192,8 @@ class SolverConfig:
         Raises:
             ValueError: for the first field outside its allowed values.
         """
+        if self.particle not in ("photon", "neutron"):
+            raise ValueError(f"particle must be 'photon' or 'neutron', got {self.particle!r}")
         L = self.legendre_order
         if L < 0:
             raise ValueError("legendre_order must be >= 0")

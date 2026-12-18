@@ -1676,7 +1676,8 @@ def _apply_grouping_estimates(solver: ScatterSolver, X: Tensor, grid: Grid, conf
             changed).
     """
     solver_config = solver.config
-    if solver_config.group_edges_method != "scattered_fluence" or solver_config.group_edges_kev is not None:
+    if (solver_config.particle != "photon" or solver_config.group_edges_method != "scattered_fluence"
+            or solver_config.group_edges_kev is not None):  # neutron groups follow the spectrum alone
         return {"grouping_object_size_cm": None, "grouping_medium": None, "grouping_applied": False}
     current_size = float(solver_config.grouping_object_size_cm)
     requested = config.grouping_object_size
