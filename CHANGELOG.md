@@ -1,5 +1,42 @@
 # Changelog
 
+## v0.31.0 - 2026-12-18
+
+The neutron code follows the layout of the photon code.
+
+- **Neutron data module.** `citrus.scatter_solver.neutron_data` holds the NCrystal access (`NCrystalMaterial`,
+  `neutron_material_configuration`, `neutron_mass_attenuation`), as `photon_data` does for photons;
+  `neutron_library` keeps the builder. `NEUTRON_DATA` is replaced by `NEUTRON_CATALOGUE`, NCrystal's data files of
+  catalogue materials (air, water, polyethylene, polystyrene, PVC and most metals; `aluminium` now matches the
+  catalogue's spelling). Materials outside the catalogue give `Material(..., neutron_data=...)`, an NCrystal file or
+  the path of an NCMAT file, or become amorphous solids with a warning.
+- **Fluorapatite as a data file.** `fluorapatite_ncmat()` is removed; the structure ships as
+  `demo/materials/fluorapatite.ncmat` (and tests/data).
+- **Spectrum as a data file.** `maxwellian_spectrum` and `wavelength_spectrum` are removed; the sample thermal spectrum
+  is `demo/spectra/spectrum_thermal_neutron.txt` (and tests/data), loaded with `load_spectrum_txt`.
+- **Screen in the detector module.** `neutron_screen_response` and `NEUTRON_SCREENS` moved to
+  `citrus.scatter_solver.detector` and are exported by `citrus.scatter_solver`.
+- **Builder interface as for photons.** `compute_neutron_library` returns `(library, NeutronBuildInfo)` and both
+  builders take named keyword parameters; a cache hit checks the materials. The materials are sorted at the effective
+  energy with the library's bin-averaged cross sections and checked with `check_material_order`
+  (`sort_neutron_materials` replaces `neutron_material_order`); a one-node spectrum is a line, as for photons. Groups
+  the source does not reach take the Maxwellian of the materials' NCrystal temperature instead of a fixed room
+  temperature. Explicit `group_edges_kev` must have `num_groups + 1` entries. Build version `citrus-neutron-2`.
+- **The library knows its particle.** `MultigroupLibrary.particle` ("photon" or "neutron", "photon" for older
+  files) replaces `is_neutron_library`, which guessed from the group edges.
+- **Lazy neutron solvers are not built for previews.** `neutron_library.mass_attenuation_preview` mirrors the photon
+  one; `scatter_solver.solver_mass_attenuation_preview` calls either, and the air threshold, the density-model
+  preview and the water attenuation of the scene extension use it. The scene extension used the photon data for
+  water before, also for neutrons.
+- **Hardening tables.** The neutron cap of the linearization tables (`NEUTRON_MAX_REFERENCE_LINE_INTEGRAL`) moved from
+  `water_linearization` to the loop's table settings (`citrus._linearization_tables`), with the other table ranges.
+- **Demo basic 5** uses `fossil_phantom` (`citrus.utilities`), the spectrum and material files, and compares the
+  initial volume with CITRUS, as demos 2-4 do. The fossil is a 12 cm block (6 cm before), the size of a typical
+  neutron CT sample, so scatter matters more; its cache name holds the phantom's size.
+- **Tests** follow the module layout: `test_neutron_data.py`, `test_neutron_library.py`, the screen in
+  `test_detector.py` and the upscatter kernels in `test_uncollided.py` (with a synthetic upscatter library, no
+  NCrystal needed). Photon results are unchanged.
+
 ## v0.30.0 - 2026-12-18
 
 - **Neutron CT.** `SolverConfig(particle="neutron")` builds the solver's multigroup library from NCrystal

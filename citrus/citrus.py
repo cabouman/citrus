@@ -618,29 +618,46 @@ def reference_material_of(config: "CitrusConfig", solver: ScatterSolver) -> str:
     return solid[0] if len(solid) == 1 else "water"
 
 
+# last line integral of a neutron linearization table: a few centimeters of a hydrogenous material stop thermal
+# neutrons, so the photon ranges would put nearly every node past what a detector measures
+NEUTRON_MAX_REFERENCE_LINE_INTEGRAL = 30.0
+
+
 def _linearization_tables(config: "CitrusConfig", solver: ScatterSolver, grid: Grid) -> dict:
     """Material and table range of the hardening correction's linearization: water's 60 cm in 60 steps, another
-    reference material the grid's diagonal (the longest path through the volume) in 240 steps."""
+    reference material the grid's diagonal (the longest path through the volume) in 240 steps; for neutrons at most
+    the thickness whose line integral is ``NEUTRON_MAX_REFERENCE_LINE_INTEGRAL``."""
     material = reference_material_of(config, solver)
     if material == "water":
-        return {}
-    extents = (grid.shape[0] * grid.delta_voxel * grid.voxel_row_aspect, grid.shape[1] * grid.delta_voxel,
-               grid.shape[2] * grid.delta_voxel * grid.voxel_slice_aspect)
-    return dict(material=material, max_thickness_cm=float(np.sqrt(sum(e * e for e in extents))), num_thicknesses=241)
+        tables = dict(material=material, max_thickness_cm=60.0, num_thicknesses=61)
+    else:
+        extents = (grid.shape[0] * grid.delta_voxel * grid.voxel_row_aspect, grid.shape[1] * grid.delta_voxel,
+                   grid.shape[2] * grid.delta_voxel * grid.voxel_slice_aspect)
+        tables = dict(material=material, max_thickness_cm=float(np.sqrt(sum(e * e for e in extents))),
+                      num_thicknesses=241)
+    if solver.config.particle == "neutron":
+        library = solver.library
+        index = material_index(library, material)
+        energy = effective_energy(library) if config.energy_kev is None else float(config.energy_kev)
+        attenuation = float(mass_attenuation_at(library, energy)[index]) * float(library.nominal_density[index])
+        tables["max_thickness_cm"] = min(tables["max_thickness_cm"], NEUTRON_MAX_REFERENCE_LINE_INTEGRAL / attenuation)
+    return tables
 
 
 def _water_attenuation(density_model: "DensityModel") -> float:
     """Attenuation of water in 1/cm at the density model's effective energy: from the library when it holds water,
-    else from the photon data (the materials need not include water)."""
+    else from the photon or neutron data of the library's particle (the materials need not include water)."""
     library = density_model.library
     try:
         water = material_index(library, "water")
     except ValueError:
-        from .scatter_solver.cross_sections import material_table
-        from .scatter_solver.detector import material_cross_sections
+        from .scatter_solver.config import SolverConfig
+        from .scatter_solver.cross_sections import MATERIAL_CATALOGUE
+        from .scatter_solver.scatter_solver import solver_mass_attenuation_preview
 
-        (_, density, _), = material_table(("water",))
-        return float(material_cross_sections("water", [density_model.energy_kev])["total"][0]) * float(density)
+        _, mass = solver_mass_attenuation_preview(SolverConfig(particle=library.particle), ("water",),
+                                                  energy_kev=density_model.energy_kev)
+        return float(mass[0]) * float(MATERIAL_CATALOGUE["water"][0])
     return float(mass_attenuation_at(library, density_model.energy_kev)[water]) * float(library.nominal_density[water])
 
 

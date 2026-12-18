@@ -29,10 +29,12 @@ Package layout
     ``photon_data``               the photon data: NIST XCOM cross sections (downloaded on first use), xraylib
                                   angular distributions
     ``cross_section_library``     the library builder from those data, cached on disk
-    ``neutron_library``           the neutron library builder from NCrystal, neutron spectra and converter screens
+    ``neutron_data``              the neutron data from NCrystal: material configurations, cross sections, Bragg
+                                  reflections, sampled scattering
+    ``neutron_library``           the neutron library builder from those data, cached on disk
     ``source``                    point source or parallel beam: collimated field, off-focal emission, emission
                                   profile, beam filter
-    ``detector``, ``grid_model``  detector responses, anti-scatter grids (analytic model of the septa)
+    ``detector``, ``grid_model``  detector responses, neutron screens, anti-scatter grids (analytic model of the septa)
     ``angular_quadrature``        direction sets, real spherical harmonics, the scattering-source operator
     ``linear_discontinuous_cell`` the linear-discontinuous cell equations and their closed-form solve
     ``wavefront``                 the diagonal-plane ordering of the sweep

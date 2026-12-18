@@ -1,6 +1,6 @@
 ``citrus.scatter_solver.detector``
 ==================================
 
-Detector and anti-scatter-grid responses.
+Detector, anti-scatter-grid and neutron screen responses.
 
 .. automodule:: citrus.scatter_solver.detector

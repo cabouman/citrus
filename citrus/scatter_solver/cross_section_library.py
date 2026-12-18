@@ -258,7 +258,7 @@ def check_material_order(attenuation: np.ndarray, names=None, minimum_gap: float
 # =============================================================================================
 
 def load_spectrum_txt(path: str) -> tuple[np.ndarray, np.ndarray]:
-    """Load a two-column text spectrum of energy in keV and photon density per keV.
+    """Load a two-column text spectrum of energy in keV and particle (photon or neutron) density per keV.
 
     Columns are separated by commas, semicolons or whitespace; ``#`` starts a comment and lines that do not parse are
     skipped.
@@ -267,7 +267,7 @@ def load_spectrum_txt(path: str) -> tuple[np.ndarray, np.ndarray]:
         path (str): path of the text file.
 
     Returns:
-        (np.ndarray, np.ndarray): energies [K] in keV, ascending, and photon densities per keV [K], float64.
+        (np.ndarray, np.ndarray): energies [K] in keV, ascending, and densities per keV [K], float64.
     """
     rows: list[tuple[float, float]] = []
     with open(path, "r", encoding="utf-8") as file:

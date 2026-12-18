@@ -627,3 +627,58 @@ def test_fused_kernels_narrow_band_and_one_material_blocks(one_material, monkeyp
                                                   backend="triton")
     _assert_rel(source, first_collision_source_at_directions(library, rho, phi, grid, geometry, angle, directions,
                                                              pairs=pairs, backend="torch"), 1e-5)
+
+
+def _with_upscatter(library, fraction: float = 0.3):
+    """The library with a share of each within-group transfer moved one group up in energy (``g_out = g_in - 1``), as
+    thermal neutrons scatter, in both the moments and the angular table."""
+    import dataclasses
+
+    def shifted(x):
+        out = x.clone()
+        for g in range(1, library.num_groups):
+            out[:, g, g - 1] += fraction * x[:, g, g]
+        return out
+
+    return dataclasses.replace(library, mu_s_l=shifted(library.mu_s_l), mu_s_eta=shifted(library.mu_s_eta))
+
+
+def test_fused_kernels_with_upscatter(monkeypatch):
+    """A transfer with upscatter (the kernels' table then holds diagonals above the incoming group too): the source,
+    the sweep moments and the quadrature sums of the kernels == the PyTorch path to 1e-5."""
+    from citrus.scatter_solver.cross_sections import has_upscatter
+    from citrus.scatter_solver.kernels import uncollided_kernels
+    from citrus.scatter_solver.uncollided import (FirstCollisionSamplingCorrection,
+                                                  first_collision_moments_at_directions,
+                                                  first_collision_quadrature_sums)
+
+    device = _first_collision_kernel_or_skip()
+    library, rho, pairs, phi, grid, geometry = _fused_case(True, 2, False, seed=13)
+    library = _with_upscatter(library)
+    table, _, _, _, upscatter = uncollided_kernels.prepared_table(library, device)
+    assert has_upscatter(library) and upscatter == 1 and table.shape[2] > upscatter
+    angle = 0.7
+    g = torch.Generator().manual_seed(5)
+    directions = torch.nn.functional.normalize(torch.randn(9, 3, generator=g), dim=-1).to(device)
+    weights = (torch.rand(9, generator=g) * 4 * math.pi / 9).to(device)
+    omega_uncollided = primary_directions_to_voxels(grid, geometry, angle, device, torch.float32)
+    scale = (torch.rand(6, *grid.shape, generator=g) + 0.5).to(device)
+    beta = (2 * torch.rand(6, *grid.shape, generator=g) - 1).to(device)
+    correction = FirstCollisionSamplingCorrection(scale, beta, omega_uncollided)
+
+    def sweep_parts():
+        return (first_collision_moments_at_directions(library, rho, phi, grid, geometry, angle, directions,
+                                                      correction, 2, pairs=pairs),
+                first_collision_quadrature_sums(library, rho, phi, grid, geometry, angle, directions, weights,
+                                                pairs=pairs))
+
+    fused = sweep_parts()
+    with monkeypatch.context() as mp:
+        _pytorch_first_collision(mp)
+        reference = sweep_parts()
+    for a, b in zip(fused, reference):
+        _assert_rel(a, b, 1e-5)
+    source = first_collision_source_at_directions(library, rho, phi, grid, geometry, angle, directions, pairs=pairs,
+                                                  backend="triton")
+    _assert_rel(source, first_collision_source_at_directions(library, rho, phi, grid, geometry, angle, directions,
+                                                             pairs=pairs, backend="torch"), 1e-5)

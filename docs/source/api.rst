@@ -65,14 +65,18 @@ The LBTE source iteration solver, one module per stage.
     The photon data: NIST XCOM cross sections (downloaded on first use) and xraylib angular distributions.
 
 :doc:`api/neutron_library`
-    The neutron multigroup library from NCrystal, neutron spectra and converter screen responses.
+    The neutron multigroup library builder, cached on disk.
+
+:doc:`api/neutron_data`
+    The neutron data: NCrystal configurations of the materials, cross sections, Bragg reflections and sampled
+    scattering.
 
 :doc:`api/source`
     The source: spectrum, emission profile, collimated field, off-focal emission and beam filter of the focal spot or
     the parallel beam.
 
 :doc:`api/detector`
-    Detector and anti-scatter-grid responses.
+    Detector, anti-scatter-grid and neutron screen responses.
 
 :doc:`api/grid_model`
     The analytic anti-scatter grid: direct photons and the first-order scatter and fluorescence of the septa.
@@ -111,6 +115,7 @@ The LBTE source iteration solver, one module per stage.
    api/cross_section_library
    api/photon_data
    api/neutron_library
+   api/neutron_data
    api/source
    api/detector
    api/grid_model

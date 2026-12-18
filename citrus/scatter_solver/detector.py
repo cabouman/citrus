@@ -1,13 +1,13 @@
 """Detector and anti-scatter-grid responses as lookup tables, and the angles at which they are evaluated.
 
 :class:`DetectorResponse` tabulates D(E, theta0), the energy deposited per incident photon, and :class:`GridResponse`
-tabulates G(E, theta1, theta2), the transmitted fraction of one set of anti-scatter-grid septa (a crossed grid
-holds a second set, ``GridResponse.crossed``); tables from a Monte Carlo
-simulation can replace the analytic builders. :func:`detector_response` and :func:`anti_scatter_grid` build them for
-any material of the catalogue from the photon data (the analytic grid of ``grid_model`` by default),
-:func:`csi_response` and :func:`focused_1d_grid` from coarse built-in tables, and :func:`tabulated_detector_response`
-from a user table. :func:`group_averaged_responses` averages a pair of responses over each energy group of a library.
-:func:`detector_angle` and :func:`grid_angles` give the angles of the photons arriving at the panel.
+tabulates G(E, theta1, theta2), the transmitted fraction of one set of anti-scatter-grid septa (a crossed grid holds a
+second set, ``GridResponse.crossed``); tables from a Monte Carlo simulation can replace the analytic builders.
+:func:`detector_response` and :func:`anti_scatter_grid` build them for any material of the catalogue from the photon
+data (the analytic grid of ``grid_model`` by default), :func:`csi_response` and :func:`focused_1d_grid` from coarse
+built-in tables, :func:`tabulated_detector_response` from a user table, and :func:`neutron_screen_response` the counting
+response of a neutron converter screen. :func:`group_averaged_responses` averages a pair of responses over each energy
+group of a library. :func:`detector_angle` and :func:`grid_angles` give the angles of the photons arriving at the panel.
 """
 
 from __future__ import annotations
@@ -34,6 +34,8 @@ __all__ = [
     "material_cross_sections",
     "detector_response",
     "tabulated_detector_response",
+    "NEUTRON_SCREENS",
+    "neutron_screen_response",
     "no_grid",
     "focused_1d_grid",
     "anti_scatter_grid",
@@ -753,6 +755,58 @@ class GridResponse:
         a0 = a00 + (a01 - a00) * w2
         a1 = a10 + (a11 - a10) * w2
         return a0 + (a1 - a0) * w1
+
+
+# converter screens: (NCrystal configuration of each component with {enrichment}, mass fraction), density in g/cm^3
+NEUTRON_SCREENS = {
+    # 6LiF:ZnS(Ag), 1:2 by mass; the 6Li enrichment is a parameter
+    "lithium_fluoride_zinc_sulfide": ((("solid::LiF/2.64gcm3;atomdb=Li:is:{enrichment}:Li6:{rest}:Li7", 1 / 3),
+                                       ("solid::ZnS/4.09gcm3", 2 / 3)), 2.6),
+    # Gd2O2S(Tb); NCrystal's absorption is 1/v, without the gadolinium resonances near 30 meV
+    "gadolinium_oxysulfide": ((("solid::Gd2O2S/7.32gcm3", 1.0),), 4.5),
+}
+
+
+def neutron_screen_response(screen: str = "lithium_fluoride_zinc_sulfide", thickness_cm: float = 0.005, *,
+                            lithium6_enrichment: float = 0.95, density: Optional[float] = None,
+                            energies: Optional[np.ndarray] = None, thetas: Optional[np.ndarray] = None):
+    """Counting response of a neutron converter screen: the probability that a neutron is absorbed in the screen.
+
+    For a neutron library (``SolverConfig(particle="neutron")``). A neutron at angle theta to the normal is absorbed
+    with probability ``1 - exp(-Sigma_a(E) t / cos(theta))``, and every capture gives the same light (4.8 MeV for 6Li,
+    conversion electrons for Gd), so the response counts neutrons. Scattering inside the screen is neglected.
+
+    Args:
+        screen (str, optional): a ``NEUTRON_SCREENS`` name. Defaults to "lithium_fluoride_zinc_sulfide".
+        thickness_cm (float, optional): screen thickness t in cm. Defaults to 0.005.
+        lithium6_enrichment (float, optional): 6Li atom fraction of the lithium. Defaults to 0.95.
+        density (float, optional): screen density in g/cm^3. Defaults to None (the ``NEUTRON_SCREENS`` density).
+        energies (np.ndarray, optional): table energies in keV. Defaults to None (0.1 meV to 1 eV, log-spaced).
+        thetas (np.ndarray, optional): table angles in rad. Defaults to None (0 to 89.5 degrees).
+
+    Returns:
+        DetectorResponse: counts per incident neutron, float64 tables on the CPU.
+    """
+    import NCrystal
+
+    if screen not in NEUTRON_SCREENS:
+        raise ValueError(f"screen must be one of {tuple(NEUTRON_SCREENS)}, got {screen!r}")
+    if not 0.0 <= lithium6_enrichment <= 1.0:
+        raise ValueError("lithium6_enrichment must be in [0, 1]")
+    components, nominal_density = NEUTRON_SCREENS[screen]
+    rho = float(nominal_density if density is None else density)
+    energy = np.geomspace(1e-7, 1e-3, 401) if energies is None else np.asarray(energies, dtype=np.float64)
+    theta = np.radians(np.linspace(0.0, 89.5, 181)) if thetas is None else np.asarray(thetas, dtype=np.float64)
+    mass_absorption = np.zeros(energy.size)  # cm^2/g
+    for configuration, mass_fraction in components:
+        configuration = configuration.format(enrichment=f"{lithium6_enrichment:.6g}",
+                                             rest=f"{1.0 - lithium6_enrichment:.6g}")
+        material = NCrystal.load(configuration)
+        barn_to_mass = float(material.info.numberdensity) / float(material.info.density)
+        mass_absorption += mass_fraction * barn_to_mass * np.asarray(material.absorption.xsect(ekin=energy * 1e3))
+    path = thickness_cm / np.cos(np.clip(theta, 0.0, math.pi / 2 - 1e-9))
+    response = 1.0 - np.exp(-rho * mass_absorption[:, None] * path[None, :])
+    return tabulated_detector_response(energy, response, theta, name=f"{screen} {thickness_cm * 1e4:g} um")
 
 
 def no_grid() -> GridResponse:

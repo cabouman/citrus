@@ -41,11 +41,11 @@ iteration.
 
 `citrus.scatter_solver` is a deterministic LBTE solver for kV and MV photons and for thermal and cold neutrons:
 multigroup in energy (for photons, cross sections of NIST XCOM and Compton and Rayleigh angular distributions of
-xraylib), discrete ordinates in angle with real spherical harmonics, linear-discontinuous finite elements on a grid of transport cells swept in wavefront order, an analytic
-(exact-in-energy) uncollided fluence and first-collision source on a few quadrature points per cell, source iteration
-over collision order, and a collapsed-cone projection of the last-collided source onto the detector with a finite-cone
-footprint, detector and anti-scatter-grid responses. It runs in PyTorch with fused Triton kernels (ray tracing,
-first-collision source, sweep).
+xraylib), discrete ordinates in angle with real spherical harmonics, linear-discontinuous finite elements on a grid of
+transport cells swept in wavefront order, an analytic (exact-in-energy) uncollided fluence and first-collision source on
+a few quadrature points per cell, source iteration over collision order, and a collapsed-cone projection of the
+last-collided source onto the detector with a finite-cone footprint, detector and anti-scatter-grid responses. It runs
+in PyTorch with fused Triton kernels (ray tracing, first-collision source, sweep).
 
 The user supplies the source spectrum (a two-column file, or one node for a monoenergetic source) and chooses the
 reference materials of the density model from a catalogue of compounds, tissues and every element, or defines their
@@ -57,10 +57,10 @@ and an anti-scatter grid (septa along one or both panel directions) are built fr
 For neutrons (`SolverConfig(particle="neutron")`) the multigroup library is built from
 [NCrystal](https://github.com/mctools/ncrystal): Bragg scattering of polycrystals from their reflection lists,
 incoherent elastic and inelastic scattering (bound hydrogen, phonons) with transfers up and down in energy, and
-absorption. A material takes an NCrystal configuration (`Material.neutron_data`), a known name, or an amorphous solid
-of its composition. The source is a white beam (a Maxwellian, or a measured wavelength spectrum) and the detector a
-converter screen (6LiF/ZnS or Gd2O2S, `neutron_screen_response`); the rest of the solver and the loop are shared with
-photons.
+absorption. A material carries its NCrystal configuration (`Material.neutron_data`, an NCrystal data file or an NCMAT
+file); catalogue materials take NCrystal's files, and any other material becomes an amorphous solid of its
+composition. The source is a white beam (a spectrum file, like the photon spectra) and the detector a converter
+screen (6LiF/ZnS or Gd2O2S, `neutron_screen_response`); the rest of the solver and the loop are shared with photons.
 
 For measured scans the loop also linearizes the beam hardening per pixel with the solver's own primary model,
 referenced to water or to another material of the object (`reference_material`), takes objects known in advance such
@@ -160,7 +160,7 @@ Please cite the software when referencing this package.
   title = {citrus},
   author = {Jordan Houri and Gregery T. Buzzard and Charles A. Bouman},
   howpublished = {Software library available from \url{https://github.com/cabouman/citrus}},
-  note = {Version 0.30.0},
+  note = {Version 0.31.0},
   year = 2026
 }
 ```

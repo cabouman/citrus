@@ -11,8 +11,8 @@ from .config import SolverConfig
 from .cross_section_library import load_spectrum_txt, monoenergetic_spectrum
 from .cross_sections import Material, MultigroupLibrary, synthetic_library
 from .detector import (anti_scatter_grid, csi_response, detector_response, energy_weighted_response,
-                       focused_1d_grid, group_averaged_responses, ideal_counting_response, no_grid,
-                       tabulated_detector_response)
+                       focused_1d_grid, group_averaged_responses, ideal_counting_response, neutron_screen_response,
+                       no_grid, tabulated_detector_response)
 from .geometry import ConeGeometry, Grid, ParallelGeometry
 from .ray_tracing import Projectors, SiddonProjectors
 from .scatter_solver import (MaterialFields, ScatterSolver, ViewResult, WaterLinearization, build_solver_library,
@@ -36,6 +36,7 @@ __all__ = [
     "ideal_counting_response",
     "detector_response",
     "tabulated_detector_response",
+    "neutron_screen_response",
     "focused_1d_grid",
     "anti_scatter_grid",
     "group_averaged_responses",

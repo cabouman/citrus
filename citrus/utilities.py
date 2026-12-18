@@ -21,7 +21,7 @@ import torch
 from torch import Tensor
 
 from .scatter_solver.config import SolverConfig
-from .scatter_solver.cross_sections import MATERIALS, Material, MultigroupLibrary, is_neutron_library, material_index
+from .scatter_solver.cross_sections import MATERIALS, Material, MultigroupLibrary, material_index
 from .scatter_solver.detector import DetectorResponse, GridResponse, ideal_counting_response, no_grid
 from .scatter_solver.source import SourceModel
 from .scatter_solver.geometry import ConeGeometry, Grid, ParallelGeometry, device_tensor
@@ -37,6 +37,7 @@ __all__ = [
     "shepp_logan_head_phantom",
     "dental_head_phantom",
     "breast_phantom",
+    "fossil_phantom",
     "pelvis_phantom",
     "wlab_grid",
     "wlab_geometry",
@@ -437,6 +438,41 @@ def breast_phantom(grid: Grid, materials: Sequence, *, breast_radius: float = 5.
                                     ("bone_cortical_icrp", 1.85, speck.expand(*grid.shape))), device)
 
 
+def fossil_phantom(grid: Grid, materials: Sequence, matrix: Material, bone: Material, consolidant: Material, *,
+                   matrix_radius: float = 6.0, bone_center: float = 1.2, bone_outer_radius: float = 3.2,
+                   bone_inner_radius: float = 1.8, pore_center: float = -4.0, pore_radius: float = 0.3,
+                   device=None) -> Tensor:
+    """A cylinder of sediment holding a bone shaft and a pore filled with consolidant, a fossil section (demo basic 5).
+
+    The cylinder, the shaft (a tube of bone mineral whose cavity holds sediment) and the pore run along z with their
+    centers on the x axis, and each region takes the density of its material.
+
+    Args:
+        grid (Grid): grid that covers the cylinder.
+        materials (Sequence[str or Material]): reference materials in library order, with ``matrix``, ``bone`` and
+            ``consolidant``.
+        matrix (Material): material of the sediment, also in the shaft's cavity.
+        bone (Material): material of the shaft wall.
+        consolidant (Material): material of the pore.
+        matrix_radius (float, optional): radius of the sediment cylinder in cm. Defaults to 6.0.
+        bone_center (float, optional): x of the shaft in cm. Defaults to 1.2.
+        bone_outer_radius (float, optional): outer radius of the shaft wall in cm. Defaults to 3.2.
+        bone_inner_radius (float, optional): radius of the shaft's cavity in cm. Defaults to 1.8.
+        pore_center (float, optional): x of the pore in cm. Defaults to -4.0.
+        pore_radius (float, optional): radius of the pore in cm. Defaults to 0.3.
+        device (torch.device or str, optional): device of the result. Defaults to None.
+
+    Returns:
+        Tensor: [M, R, C, S] densities in g/cm^3.
+    """
+    xx, yy, _ = _plane_coordinates(grid, device)
+    inside = lambda center, radius: ((xx - center) ** 2 + yy ** 2 < radius ** 2).expand(*grid.shape)  # noqa: E731
+    return _paint(materials, grid, ((matrix, matrix.density, inside(0.0, matrix_radius)),
+                                    (bone, bone.density, inside(bone_center, bone_outer_radius)),
+                                    (matrix, matrix.density, inside(bone_center, bone_inner_radius)),
+                                    (consolidant, consolidant.density, inside(pore_center, pore_radius))), device)
+
+
 def pelvis_phantom(grid: Grid, materials: Sequence, *, semi_axes: tuple[float, float] = (20.0, 15.0),
                    fat_thickness: float = 2.0, femoral_head_x: float = 11.0, femoral_head_radius: float = 2.5,
                    muscle_center_y: float = 6.0, muscle_radius: float = 3.0, device=None) -> Tensor:
@@ -575,7 +611,7 @@ def wlab_setup(delta_voxel: float = 1.0, device=None, dtype=torch.float32,
 # =====================================================================================================
 
 def effective_energy(library: MultigroupLibrary) -> float:
-    """Spectrum-mean photon energy ``E_eff = sum_e w[e] E[e] / sum_e w[e]`` over the library's fine energies E.
+    """Spectrum-mean energy ``E_eff = sum_e w[e] E[e] / sum_e w[e]`` over the library's fine energies E.
 
     Args:
         library (MultigroupLibrary): the library, with fine weights w.
@@ -863,8 +899,8 @@ def air_water_threshold(reference: Union[MultigroupLibrary, ScatterSolver],
     """Attenuation midway between the nominal attenuations of air and water at E_eff, the threshold of ``object_mask``.
 
     A library without an air row counts air as 0 and takes water from the catalogue if it has no water row; a lazy
-    photon solver takes both from the photon data (``cross_section_library.mass_attenuation_preview``) without a
-    build, a lazy neutron solver builds its library.
+    solver takes both from the photon or neutron data (``scatter_solver.solver_mass_attenuation_preview``) without a
+    build.
 
     Args:
         reference (MultigroupLibrary or ScatterSolver): library, or solver whose library (built or not) is used.
@@ -876,11 +912,11 @@ def air_water_threshold(reference: Union[MultigroupLibrary, ScatterSolver],
     from .scatter_solver.cross_sections import MATERIAL_CATALOGUE
 
     if isinstance(reference, ScatterSolver):
-        if not reference.library_built and reference.config.particle == "photon":
-            from .scatter_solver.cross_section_library import mass_attenuation_preview
+        if not reference.library_built:
+            from .scatter_solver.scatter_solver import solver_mass_attenuation_preview
 
-            _, mass = mass_attenuation_preview(reference.config, ("air", "water"), reference.spectrum,
-                                               energy_kev=energy_kev)
+            _, mass = solver_mass_attenuation_preview(reference.config, ("air", "water"), reference.spectrum,
+                                                      energy_kev=energy_kev)
             return 0.5 * float(MATERIAL_CATALOGUE["air"][0] * mass[0] + MATERIAL_CATALOGUE["water"][0] * mass[1])
         reference = reference.library
     library = reference
@@ -890,14 +926,11 @@ def air_water_threshold(reference: Union[MultigroupLibrary, ScatterSolver],
     air = float(attenuation[names.index("air")]) if "air" in names else 0.0
     if "water" in names:
         water = float(attenuation[names.index("water")])
-    elif is_neutron_library(library):
-        from .scatter_solver.neutron_library import neutron_mass_attenuation
-
-        water = float(MATERIAL_CATALOGUE["water"][0] * neutron_mass_attenuation("water", energy))
     else:
-        from .scatter_solver.cross_section_library import mass_attenuation_preview
+        from .scatter_solver.scatter_solver import solver_mass_attenuation_preview
 
-        _, mass = mass_attenuation_preview(SolverConfig(), ("water",), energy_kev=energy)
+        _, mass = solver_mass_attenuation_preview(SolverConfig(particle=library.particle), ("water",),
+                                                  energy_kev=energy)
         water = float(MATERIAL_CATALOGUE["water"][0] * mass[0])
     return 0.5 * (air + water)
 
@@ -923,8 +956,8 @@ def _reference_attenuation(reference: Union[MultigroupLibrary, ScatterSolver],
                            energy_kev: Optional[float]) -> tuple[tuple[str, ...], np.ndarray, np.ndarray, float]:
     """Nominal densities and mass attenuations of the reference materials of a library or a solver.
 
-    A lazy photon solver takes the nominal densities of its materials (catalogue or ``Material`` definitions) and
-    ``cross_section_library.mass_attenuation_preview``, without a build; a lazy neutron solver builds its library.
+    A lazy solver takes the nominal densities of its materials (catalogue or ``Material`` definitions) and
+    ``scatter_solver.solver_mass_attenuation_preview``, without a build.
 
     Args:
         reference (MultigroupLibrary or ScatterSolver): library or solver.
@@ -936,11 +969,12 @@ def _reference_attenuation(reference: Union[MultigroupLibrary, ScatterSolver],
     """
     from .scatter_solver.cross_sections import material_definition
 
-    if isinstance(reference, ScatterSolver) and not reference.library_built and reference.config.particle == "photon":
-        from .scatter_solver.cross_section_library import mass_attenuation_preview
+    if isinstance(reference, ScatterSolver) and not reference.library_built:
+        from .scatter_solver.scatter_solver import solver_mass_attenuation_preview
 
         names = reference.materials
-        energy, mass = mass_attenuation_preview(reference.config, names, reference.spectrum, energy_kev=energy_kev)
+        energy, mass = solver_mass_attenuation_preview(reference.config, names, reference.spectrum,
+                                                       energy_kev=energy_kev)
         nominal = np.array([material_definition(n, reference.config.materials).density for n in names],
                            dtype=np.float64)
         return names, nominal, np.asarray(mass, dtype=np.float64), float(energy)

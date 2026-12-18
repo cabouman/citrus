@@ -47,12 +47,14 @@ reduction weights (``mbirtorch.gen_weights_mar``, the metal segmented in an FDK 
 cortical bone's attenuation), passed to CITRUS as ``measurement_weights``, down-weight them, and the demo compares the
 initial volume and CITRUS outside the filling.
 
-``demo_basic_5_neutron.py`` reconstructs a neutron CT of a fossil-like section: a cylinder of quartz sand with a
-fluorapatite bone wall and an epoxy-filled pore, in a room-temperature Maxwellian beam (``maxwellian_spectrum``) on a
-6LiF/ZnS screen (``neutron_screen_response``), with a parallel beam. The solver is built with
-``SolverConfig(particle="neutron")``, so its library comes from NCrystal. CITRUS corrects the scatter, with the
-hardening correction referenced to quartz (``reference_material``) and the bone and the epoxy as further hardening
-materials; the demo compares it with MBIR without corrections.
+``demo_basic_5_neutron.py`` reconstructs a neutron CT of a fossil-like section (``fossil_phantom``: a 12 cm cylinder of
+quartz sand with a fluorapatite bone wall and an epoxy-filled pore) in a room-temperature thermal beam
+(``demo/spectra/spectrum_thermal_neutron.txt``) on a 6LiF/ZnS screen (``neutron_screen_response``), with a parallel
+beam. The solver is built with ``SolverConfig(particle="neutron")``, so its library comes from NCrystal, and the
+materials carry their NCrystal data (``Material.neutron_data``; fluorapatite from
+``demo/materials/fluorapatite.ncmat``). CITRUS corrects the scatter, with the hardening correction referenced to quartz
+(``reference_material``) and the bone and the epoxy as further hardening materials; the demo compares the initial volume
+and CITRUS.
 
 ``demo_advanced_1_custom_callbacks.py`` runs CITRUS on the data of ``demo_basic_3_cone_beam.py`` with ``callback`` and
 ``mbir_callback``: it records the relative RMSE of the volume against the truth and the sinogram residual
@@ -750,33 +752,34 @@ else refers to it by its name: ``library.materials``, ``material_index``, ``grou
 Neutrons
 --------
 
-``SolverConfig(particle="neutron")`` builds the solver's library from NCrystal (``neutron_library``); the geometry,
-the loop and the reconstruction calls are the same as for photons. The spectrum is the beam's, in keV like a photon
-spectrum: ``maxwellian_spectrum(temperature_k)`` for a moderator at a temperature, or
-``wavelength_spectrum(wavelength_angstrom, flux_per_angstrom)`` for a measured wavelength distribution. The detector is a converter
-screen, ``neutron_screen_response(screen, thickness_cm)`` with ``"lithium_fluoride_zinc_sulfide"`` or
+``SolverConfig(particle="neutron")`` builds the solver's library from NCrystal (``neutron_library``, the ``neutron``
+extra); the geometry, the loop and the reconstruction calls are the same as for photons. The spectrum is a two-column
+text file of energy in keV and neutrons per keV, loaded with ``load_spectrum_txt`` like a photon spectrum
+(``demo/spectra/spectrum_thermal_neutron.txt`` is a room-temperature Maxwellian). The detector is a converter screen,
+``neutron_screen_response(screen, thickness_cm)`` with ``"lithium_fluoride_zinc_sulfide"`` or
 ``"gadolinium_oxysulfide"``. The energy groups are log-spaced over the spectrum (``num_groups``, or
 ``group_edges_kev``).
 
 .. code-block:: python
 
-   from citrus.scatter_solver import Material, ScatterSolver, SolverConfig, no_grid
-   from citrus.scatter_solver.neutron_library import maxwellian_spectrum, neutron_screen_response
+   from citrus.scatter_solver import (Material, ScatterSolver, SolverConfig, load_spectrum_txt,
+                                      neutron_screen_response, no_grid)
 
-   materials = ("air", Material("quartz", 2.2, "SiO2"), Material("fluorapatite", 2.6, "Ca5P3O12F"))
-   config = SolverConfig(particle="neutron", num_groups=8, materials=materials)
-   solver = ScatterSolver(None, config, geometry, spectrum=maxwellian_spectrum(),
+   quartz = Material("quartz", 2.2, "SiO2", neutron_data="stdlib::SiO2-alpha_sg154_AlphaQuartz.ncmat")
+   apatite = Material("fluorapatite", 2.6, "Ca5P3O12F", neutron_data="demo/materials/fluorapatite.ncmat")
+   config = SolverConfig(particle="neutron", num_groups=8, materials=("air", quartz, apatite))
+   spectrum = load_spectrum_txt("demo/spectra/spectrum_thermal_neutron.txt")
+   solver = ScatterSolver(None, config, geometry, spectrum=spectrum,
                           detector=neutron_screen_response("lithium_fluoride_zinc_sulfide", 0.005),
                           grid_response=no_grid(), device="cuda")
    recon, info = citrus_recon(Y, I0, angles, grid, geometry, solver, CitrusConfig(
        beam_hardening_correction=True, reference_material="quartz", hardening_materials=("fluorapatite",)))
 
-A material's neutron data come from, in this order: ``Material(..., neutron_data=...)``, an NCrystal configuration
-string (for example ``"stdlib::Al_sg225.ncmat"``); a name in ``neutron_library.NEUTRON_DATA`` (water, air,
-polyethylene, aluminum, iron, quartz, corundum, epoxy, fluorapatite); otherwise an amorphous solid of the material's
-composition, with a warning, since crystal structure and chemical binding (of hydrogen, above all) then are
-approximate. Water is no longer the natural reference of the hardening correction: hydrogen hardens a neutron beam
-differently from most solids, so ``reference_material`` should name the bulk material of the object.
+A material's neutron data are its NCrystal configuration (:doc:`conventions`, "Materials"): ``neutron_data`` names
+one of NCrystal's data files or an NCMAT file, catalogue materials take NCrystal's files, and any other material
+becomes an amorphous solid of its composition, with a warning. Water is not the natural reference of the hardening
+correction here: hydrogen hardens a neutron beam differently from most solids, so ``reference_material`` should name
+the bulk material of the object.
 
 Synthetic data
 --------------
