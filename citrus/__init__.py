@@ -8,7 +8,7 @@ view angles, synthetic data and plotting helpers (``citrus.utilities``). The mai
 re-exported here.
 """
 
-__version__ = "0.28.1"
+__version__ = "0.29.0"
 
 from .citrus import CitrusConfig, CitrusState, Schedule, citrus_recon, citrus_step, mbir_recon  # noqa: E402
 from .multigrid import Stage  # noqa: E402
