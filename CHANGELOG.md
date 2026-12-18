@@ -14,9 +14,6 @@
   Photon results are unchanged.
 - **Demo basic 5** reconstructs a neutron CT of a fossil-like section (quartz sand, a fluorapatite bone wall, an epoxy
   pore), with the hardening correction referenced to quartz.
-- **Neutron validation.** `validation/neutron_mc` compares one view of the solver with a Python Monte Carlo and with
-  Geant4 + NCrystal; `validation/neutron_recon` reconstructs the fossil phantom from data of the CITRUS model and from
-  Geant4 + NCrystal projections.
 
 ## v0.29.0 - 2026-12-17
 
