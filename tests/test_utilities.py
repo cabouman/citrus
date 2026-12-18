@@ -323,12 +323,15 @@ def test_demo_phantoms_paint_their_materials():
     """Each phantom fills the rows of its materials (in the given library order) and nothing else; a region
     replaces the regions painted before it, so every voxel holds at most one material."""
     from citrus.scatter_solver import Material
-    from citrus.utilities import breast_phantom, dental_head_phantom, pelvis_phantom
+    from citrus.utilities import breast_phantom, dental_head_phantom, fossil_phantom, pelvis_phantom
 
     materials = ("air", "adipose_icrp", "water", "muscle_icru44", "soft_tissue_icru44", "bone_cortical_icrp")
     contrast = Material("iodine_contrast", 1.01, "0.99*water + 0.01*I")
     amalgam = Material("dental_amalgam", 11.0, "0.5*Hg + 0.3*Ag + 0.13*Sn + 0.07*Cu")
     dental = ("water", contrast, "bone_cortical_icrp", amalgam)
+    quartz, apatite = Material("quartz", 2.2, "SiO2"), Material("fluorapatite", 2.6, "Ca5P3O12F")
+    epoxy = Material("epoxy", 1.2, "C18H20O3")
+    fossil = ("air", quartz, apatite, epoxy)
     cases = [
         (pelvis_phantom(Grid((34, 44, 4), 1.0), materials), materials,
          {"adipose_icrp": 0.95, "water": 1.0, "muscle_icru44": 1.05, "bone_cortical_icrp": 1.85}),
@@ -337,6 +340,8 @@ def test_demo_phantoms_paint_their_materials():
         (dental_head_phantom(Grid((80, 80, 4), 0.25), dental, contrast, amalgam),
          ("water", "iodine_contrast", "bone_cortical_icrp", "dental_amalgam"),
          {"water": 1.0, "iodine_contrast": 1.01, "bone_cortical_icrp": 1.85, "dental_amalgam": 11.0}),
+        (fossil_phantom(Grid((68, 68, 2), 0.2), fossil, quartz, apatite, epoxy),
+         ("air", "quartz", "fluorapatite", "epoxy"), {"quartz": 2.2, "fluorapatite": 2.6, "epoxy": 1.2}),
     ]
     for rho, names, densities in cases:
         assert int((rho > 0).sum(dim=0).max()) == 1

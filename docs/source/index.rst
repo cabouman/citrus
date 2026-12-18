@@ -50,7 +50,8 @@ What CITRUS gives you
 
       Multigroup in energy, discrete ordinates in angle, linear-discontinuous finite elements in space, cross sections
       of NIST XCOM with the Compton and Rayleigh angular distributions of xraylib for photons, or of NCrystal for
-      thermal and cold neutrons, first-collision source exact in energy, collapsed-cone projection to the detector with the anti-scatter grid and detector responses.
+      thermal and cold neutrons, first-collision source exact in energy, collapsed-cone projection to the detector with
+      the anti-scatter grid and detector responses.
 
    .. grid-item-card:: Independent of the reconstruction grid
 

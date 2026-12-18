@@ -103,3 +103,14 @@ def test_grid_angles():
                                    atol=1e-12)
         np.testing.assert_allclose((t1[1] - t1[0]).numpy(), 0.1, atol=1e-12)
         np.testing.assert_allclose(t2.numpy(), 0.0, atol=1e-12)
+
+
+def test_neutron_screen_response():
+    """A neutron converter screen absorbs fewer neutrons at higher energy and more at oblique incidence (needs
+    NCrystal, the ``neutron`` extra)."""
+    pytest.importorskip("NCrystal")
+    from citrus.scatter_solver.detector import neutron_screen_response
+
+    table = neutron_screen_response("lithium_fluoride_zinc_sulfide", 0.005).response.numpy()
+    assert bool((np.diff(table[:, 0]) < 0).all()) and bool((np.diff(table[200]) > 0).all())
+    assert 0 < table.min() and table.max() <= 1

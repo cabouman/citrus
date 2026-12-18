@@ -18,18 +18,19 @@ XCOM cross section whatever the integral of the shape, and every material of the
 
 **Spectrum, groups and energy quadrature.** The user supplies the source spectrum (energies in keV, relative photon
 density per keV); there is no default, and CITRUS does not simulate tube spectra. A two-column text file is loaded with
-``load_spectrum_txt``; the repository's ``demo/spectra`` holds two samples, a W-anode 125 kV spectrum (11 degree
-take-off, 0.89 mm Ti filter, 1 keV grid) and the Mohan et al. (1985) 6 MV linac spectrum (1 keV nodes to 6 MeV, the
-spectrum of the 6 MV validation). Spectra are piecewise-linear densities integrated exactly, so characteristic lines
-are kept. A spectrum of one node (``monoenergetic_spectrum(energy_kev)``, or a one-line file) is a monoenergetic
-line: all source photons sit in the fine bin that holds the line, which is evaluated at the line's energy, so the
-effective energy and the primary attenuation are exactly those of the line; the groups below it hold the scattered
-photons ("scattered_fluence" or "log" edges; "equal_fluence" needs a continuous spectrum). The
-group edges cut the estimated total fluence spectrum (source plus scattered photons) into equal areas. Each group is cut
-into at most 100 equal fine bins of at least 0.5 keV (``fine_energy_grid``; a kV group of 20 keV gets 0.5 keV bins, a
-MV group of 1 MeV gets 10 keV bins), evaluated at the bin midpoints and weighted with the exact spectrum integral over
-the bin. The build time is proportional to the number of bins, so this keeps an MV library as cheap as a kV one; a
-uniform width can be forced with ``fine_bin_width_kev``.
+``load_spectrum_txt``; the repository's ``demo/spectra`` holds three samples, a W-anode 125 kV spectrum (11 degree
+take-off, 0.89 mm Ti filter, 1 keV grid), the Mohan et al. (1985) 6 MV linac spectrum (1 keV nodes to 6 MeV, the
+spectrum of the 6 MV validation) and, for neutrons, a room-temperature Maxwellian (``spectrum_thermal_neutron.txt``,
+293.6 K, 400 log-spaced nodes from 0.001 to 12 kT). Spectra are piecewise-linear densities integrated exactly, so
+characteristic lines are kept. A spectrum of one node (``monoenergetic_spectrum(energy_kev)``, or a one-line file) is a
+monoenergetic line: all source photons sit in the fine bin that holds the line, which is evaluated at the line's energy,
+so the effective energy and the primary attenuation are exactly those of the line; the groups below it hold the
+scattered photons ("scattered_fluence" or "log" edges; "equal_fluence" needs a continuous spectrum). The group edges cut
+the estimated total fluence spectrum (source plus scattered photons) into equal areas. Each group is cut into at most
+100 equal fine bins of at least 0.5 keV (``fine_energy_grid``; a kV group of 20 keV gets 0.5 keV bins, a MV group of 1
+MeV gets 10 keV bins), evaluated at the bin midpoints and weighted with the exact spectrum integral over the bin. The
+build time is proportional to the number of bins, so this keeps an MV library as cheap as a kV one; a uniform width can
+be forced with ``fine_bin_width_kev``.
 
 The 125 kVp spectrum (``demo/spectra/spectrum_125kvp.txt``, the spectrum of the WLAB validation, 125 nodes at 1 to
 125 keV) was computed once with XrayPhysics, ``simulateSpectra`` filtered by
@@ -176,6 +177,54 @@ the builder normalizes each shape to the XCOM cross section of the same process.
 the barns-to-cm^2/g conversion and the mass fractions of chemical formulas. xraylib's ``AtomicWeight`` is not used
 for either: it is rounded (H 1.01, O 16.0), which shifts the mass fractions of compounds, and differs from the
 standard value for thulium.
+
+Neutron data
+------------
+
+``neutron_data`` serves the neutron library builder from NCrystal, as ``photon_data`` serves the photon builder.
+
+**Configurations.** Every reference material becomes an NCrystal configuration string: ``Material.neutron_data`` when
+given (an NCrystal data file or the path of an NCMAT file), else NCrystal's file for a catalogue material
+(``NEUTRON_CATALOGUE``), else an amorphous Debye solid of the composition with one Debye temperature of 300 K for every
+element (``AMORPHOUS_DEBYE_TEMPERATURE_K``), registered in memory. The material's nominal density is appended to the
+string and replaces the file's. A crystal's Bragg scattering depends on the structure and the hydrogen of a polymer
+or a consolidant on its binding, so the amorphous solid is a last resort and warns.
+
+**Bragg reflections.** For a polycrystal NCrystal's reflection list gives, per reflection, the multiplicity
+:math:`m`, the interplanar spacing :math:`d` and the squared structure factor :math:`|F|^2`. A reflection scatters a
+neutron of wavelength :math:`\lambda < 2d` at the fixed cosine :math:`\mu = 1 - \lambda^2 / 2d^2` with the cross
+section :math:`\lambda^2 m\, d\, |F|^2 / (2 V n)` per atom (cell volume :math:`V`, :math:`n` atoms per cell). The
+builder keeps the reflections apart, so each cone lands on its own angle; their sum is NCrystal's coherent elastic
+cross section.
+
+**Sampled scattering.** Incoherent elastic and inelastic scattering (bound hydrogen, phonons; all of the scattering
+of a material without a reflection list) are sampled from NCrystal with a seeded random generator per material:
+outgoing energy and angle for a given incident energy.
+
+Neutron library
+---------------
+
+**Groups.** Neutron groups span decades of energy, so without explicit ``group_edges_kev`` they are spaced
+geometrically from the low end of the spectrum (where its density falls to ``SPECTRUM_TAIL`` of its peak) to the
+higher of its high end and ``UPSCATTER_HEADROOM_KT`` kT of the materials' temperature: a neutron that scatters in
+the object can gain energy from its atoms. Each group is cut into equal steps in log energy
+(``bins_per_group``); a group the source does not reach (only upscattered neutrons fill it) is weighted with the
+Maxwellian of the materials' temperature. A spectrum of one node is a line, evaluated at its energy as for photons.
+
+**Cross sections.** Every fine bin averages the cross sections over ``bragg_subdivisions`` energies inside it, so
+the Bragg edges fall inside the groups rather than on a node; the library's ``fine_mu_t`` holds these averages.
+The materials are sorted at the effective energy by the same averages, and ``mass_attenuation_preview`` returns them
+without a build.
+
+**Transfer.** The Bragg cones of each sub-energy are deposited in the within-group angular table with linear hat
+weights and projected on the Legendre polynomials exactly; the sampled scattering is binned by outgoing group, its
+angular table smoothed by a Gaussian of ``smoothing_cosine`` in cosine. Sampled neutrons that leave the group
+structure stay in the top or bottom group. The transfer has entries on both sides of the diagonal, and absorption
+fills ``mu_pe``.
+
+**Cache.** ``build_neutron_library`` caches the library as ``neutron_mglib_<hash>.pt`` next to the photon libraries,
+keyed by the build version, the NCrystal version, the configuration, the spectrum, the materials with their NCrystal
+configurations and the numerical parameters.
 
 Angular quadratures
 -------------------

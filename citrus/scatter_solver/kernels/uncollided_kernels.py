@@ -557,7 +557,8 @@ if triton is not None:
                                        V, C, S, NC, CC, SC, K, N, KM, r0x, r0y, r0z, eta_lo, eta_hi, slope_scale,
                                        G: tl.constexpr, GP: tl.constexpr, KB: tl.constexpr, BLOCK: tl.constexpr,
                                        MT: tl.constexpr, F: tl.constexpr, PAIR: tl.constexpr, MAPPED: tl.constexpr,
-                                       PARALLEL: tl.constexpr, CELL_MAJOR: tl.constexpr, D: tl.constexpr, U: tl.constexpr):
+                                       PARALLEL: tl.constexpr, CELL_MAJOR: tl.constexpr, D: tl.constexpr,
+                                       U: tl.constexpr):
         """Linear-discontinuous moments of the corrected first-collision source of BLOCK transport cells.
 
         For every cell (program_id 0) and KB directions (program_id 1) the source is evaluated at the F^3 quadrature

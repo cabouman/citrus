@@ -6,14 +6,16 @@ Every module follows these conventions.
 Units
 -----
 
-* Length: cm. Energy: keV. Attenuation: 1/cm. Mass coefficients: cm^2/g. Density: g/cm^3.
+* Length: cm. Energy: keV, for photons and neutrons alike (a thermal neutron of 25 meV is 2.5e-5 keV). Attenuation:
+  1/cm. Mass coefficients: cm^2/g. Density: g/cm^3.
 * Angles: radians everywhere inside the package (degrees only in the options of the study script); scattering
   angles enter the cross sections as :math:`\eta = \cos\theta`.
-* Source strength: 1 photon per steradian at the focal spot (spectrum fractions sum to 1); a parallel beam carries
-  a fluence of 1 photon per cm^2 over its cross-section, and its images are per unit incident fluence.
-* Angular fluence: photons / (cm^2 sr) per source photon/sr. Scatter and primary images are reported both as photon
-  fluence at the panel (photons/cm^2) and as detector signal (keV deposited per cm^2) after the detector / grid
-  response.
+* Source strength: 1 particle (photon or neutron) per steradian at the focal spot (spectrum fractions sum to 1); a
+  parallel beam carries a fluence of 1 particle per cm^2 over its cross-section, and its images are per unit incident
+  fluence.
+* Angular fluence: particles / (cm^2 sr) per source particle/sr. Scatter and primary images are reported both as
+  fluence at the panel (particles/cm^2) and as detector signal after the detector / grid response (keV deposited per
+  cm^2 for an energy-integrating photon detector; counts per cm^2 for a counting response such as a neutron screen).
 
 Frames and tensor layouts (MBIRTORCH conventions)
 -------------------------------------------------
@@ -99,10 +101,12 @@ The solver uses three grids (``geometry.Grid``):
 Energy groups
 -------------
 
-* Groups are indexed g = 0..G-1 from HIGHEST to LOWEST energy; ``group_edges`` has G+1 entries, descending, from the
-  spectrum maximum to ``energy_min_kev`` (placed by ``SolverConfig.group_edges_method`` unless given explicitly).
-  Downscatter goes from lower to higher index. Transfer tensors are ``[..., g_in, g_out, ...]`` and are zero for
-  ``g_out < g_in`` (no upscatter).
+* Groups are indexed g = 0..G-1 from HIGHEST to LOWEST energy; ``group_edges`` has G+1 entries, descending. Photon
+  groups run from the spectrum maximum to ``energy_min_kev`` (placed by ``SolverConfig.group_edges_method`` unless
+  given explicitly); neutron groups span the spectrum and the energies scattering sends neutrons up to
+  (``neutron_library.neutron_group_edges``).
+  Downscatter goes from lower to higher index. Transfer tensors are ``[..., g_in, g_out, ...]``; photon transfers are
+  zero for ``g_out < g_in`` (no upscatter), while thermal neutrons also scatter up (``cross_sections.has_upscatter``).
 
 Scattering convention
 ---------------------
@@ -359,6 +363,19 @@ material's name, density and composition, so two definitions under one name neve
    contrast = Material("iodine_solution", 1.01, "0.99*water + 0.01*I")   # a contrast agent in water
    polymer = Material("peek", 1.32, "C19H12O3")                           # an industrial polymer
    alloy = Material("ti6al4v", 4.43, "0.90*Ti + 0.06*Al + 0.04*V")        # an alloy, by mass
+
+Neutron libraries (``SolverConfig(particle="neutron")``) need more than a composition: crystal structure, chemical
+binding and isotopes set the neutron cross sections. A material gives them as an NCrystal configuration,
+``Material(name, density, composition, neutron_data=...)``, which names one of NCrystal's data files
+(``"stdlib::SiO2-alpha_sg154_AlphaQuartz.ncmat"``) or the path of an NCMAT file (``demo/materials/fluorapatite.ncmat``).
+Catalogue materials take NCrystal's files listed in ``neutron_data.NEUTRON_CATALOGUE`` (air, water, polyethylene,
+polystyrene, PVC and most metals); any other material becomes an amorphous solid of its composition, with a warning.
+The material's nominal density replaces the configuration's, and photon libraries ignore ``neutron_data``.
+
+.. code-block:: python
+
+   quartz = Material("quartz", 2.2, "SiO2", neutron_data="stdlib::SiO2-alpha_sg154_AlphaQuartz.ncmat")
+   apatite = Material("fluorapatite", 2.6, "Ca5P3O12F", neutron_data="demo/materials/fluorapatite.ncmat")
 
 The compositions of air, lung, adipose tissue, cortical bone, PMMA and polyethylene are those of the WLAB validation
 materials. Cortical bone and adipose tissue have exactly the mass fractions of xraylib's NIST compounds

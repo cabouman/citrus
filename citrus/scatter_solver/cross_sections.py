@@ -326,8 +326,9 @@ class Material:
             fractions of formulas, elements and catalogue materials (``"0.99*water + 0.01*I"``).
         neutron_data (str or None): NCrystal configuration string of the material for neutron libraries (for example
             ``"stdlib::SiO2-alpha_sg154_AlphaQuartz.ncmat"``), which carries its crystal structure, chemical binding
-            and isotopes. Photon libraries ignore it. Defaults to None: a neutron library then uses
-            ``neutron_library.NEUTRON_DATA`` for the name, or else an amorphous solid of the composition.
+            and isotopes, or the path of an NCMAT file; the material's density replaces the configuration's. Photon
+            libraries ignore it. Defaults to None: a neutron library then uses ``neutron_data.NEUTRON_CATALOGUE`` for
+            a catalogue material, or else an amorphous solid of the composition.
     """
 
     name: str
@@ -515,15 +516,16 @@ class MultigroupLibrary:
     Attributes:
         group_edges (Tensor): [G+1] group edges in keV, descending.
         group_energy (Tensor): [G] spectrum-weighted mean energy of each group in keV.
-        spectrum_fraction (Tensor): [G] fraction f_g of the source photons per steradian in each group; sums to 1.
+        spectrum_fraction (Tensor): [G] fraction f_g of the source particles per steradian in each group; sums to 1.
         mu_t (Tensor): [M, G] total mass attenuation in cm^2/g.
-        mu_pe (Tensor): [M, G] photoelectric mass attenuation in cm^2/g.
+        mu_pe (Tensor): [M, G] absorption mass attenuation in cm^2/g (photoelectric for photons).
         mu_s_l (Tensor): [M, G, G, L+1] Legendre moments of the transfer, [m, g_in, g_out, l], in cm^2/g.
         eta_grid (Tensor): [N] cosines of the scattering angle at the table nodes, ascending from -1 to 1.
-        mu_s_eta (Tensor): [M, G, G, N] per-steradian transfer (Compton plus Rayleigh) at the nodes in cm^2/g/sr.
+        mu_s_eta (Tensor): [M, G, G, N] per-steradian transfer (Compton plus Rayleigh for photons) at the nodes in
+            cm^2/g/sr.
         fine_energy (Tensor): [E] fine bin midpoints in keV, ordered by group and then by ascending energy.
         fine_mu_t (Tensor): [M, E] total mass attenuation at ``fine_energy`` in cm^2/g.
-        fine_weight (Tensor): [E] source photons per steradian in each fine bin; sums to 1, and to
+        fine_weight (Tensor): [E] source particles per steradian in each fine bin; sums to 1, and to
             ``spectrum_fraction[g]`` over the bins of group g.
         fine_group (Tensor): [E] int64 group index of each fine energy.
         materials (tuple[str, ...]): M material names in library order (increasing attenuation at nominal density).
@@ -531,6 +533,7 @@ class MultigroupLibrary:
         nominal_density (Tensor or None): [M] nominal densities in g/cm^3. Defaults to None (filled in from M).
         eta_map (Tensor or None): [K] node placement of an adaptive table (``angular_table_position``); None for a
             uniform table. Defaults to None.
+        particle (str): "photon" (``cross_section_library``) or "neutron" (``neutron_library``). Defaults to "photon".
     """
 
     group_edges: Tensor
@@ -548,6 +551,7 @@ class MultigroupLibrary:
     materials: tuple[str, ...] = ()
     nominal_density: Optional[Tensor] = None
     eta_map: Optional[Tensor] = None
+    particle: str = "photon"
 
     def __post_init__(self) -> None:
         """Fill in default material names and nominal densities and check the shapes.
@@ -560,6 +564,8 @@ class MultigroupLibrary:
         Raises:
             ValueError: if the names, ``nominal_density`` or ``eta_map`` do not match M.
         """
+        if self.particle not in ("photon", "neutron"):
+            raise ValueError(f"particle must be 'photon' or 'neutron', got {self.particle!r}")
         M = int(self.mu_t.shape[0])
         if not self.materials:
             self.materials = (MATERIALS if M == len(MATERIALS) else ("water", "bone_cortical_icrp") if M == 2
@@ -635,6 +641,7 @@ class MultigroupLibrary:
             materials=self.materials,
             nominal_density=self.nominal_density.to(**keywords),
             eta_map=None if self.eta_map is None else self.eta_map.to(**keywords),
+            particle=self.particle,
         )
 
     def save(self, path: str) -> None:
@@ -647,7 +654,8 @@ class MultigroupLibrary:
 
     @staticmethod
     def load(path: str) -> "MultigroupLibrary":
-        """Load a library written by ``save``; a file without ``eta_map`` loads as a uniform table.
+        """Load a library written by ``save``; a file without ``eta_map`` loads as a uniform table, one without
+        ``particle`` as a photon library.
 
         Args:
             path (str): file path.
@@ -660,10 +668,34 @@ class MultigroupLibrary:
         """
         fields = torch.load(path)
         fields.setdefault("eta_map", None)
+        fields.setdefault("particle", "photon")
         missing = [k for k in MultigroupLibrary.__dataclass_fields__ if k not in fields]
         if missing:
             raise KeyError(f"library file {path!r} lacks fields {missing} (written by an older version)")
         return MultigroupLibrary(**fields)
+
+
+_UPSCATTER: dict = {}  # id(mu_s_l) -> (weak reference, tensor version, has upscatter)
+
+
+def has_upscatter(library: MultigroupLibrary) -> bool:
+    """Whether any transfer goes to a higher-energy group (``g_out < g_in``), as thermal neutrons do; photon
+    libraries only scatter down.
+
+    Args:
+        library (MultigroupLibrary): the library.
+
+    Returns:
+        bool: True when ``mu_s_l[..., 0]`` has a nonzero entry below the diagonal.
+    """
+    moments = library.mu_s_l
+    cached = _UPSCATTER.get(id(moments))
+    if cached is not None and cached[0]() is moments and cached[1] == moments._version:
+        return cached[2]
+    result = bool((moments[..., 0].abs().sum(0).tril(-1) > 0).any())  # once per tensor: a device sync on the GPU
+    key = id(moments)
+    _UPSCATTER[key] = (weakref.ref(moments, lambda _r, key=key: _UPSCATTER.pop(key, None)), moments._version, result)
+    return result
 
 
 # ---- compact per-voxel material pairs ----------------------------------------------------------------------
@@ -774,45 +806,6 @@ def material_pairs_if_compact(rho: Tensor) -> Optional[MaterialPairs]:
 
 
 # ---- per-voxel coefficients from density maps ----------------------------------------------------
-
-# neutron imaging spectra lie below 1 eV, x-ray spectra above 1 keV
-NEUTRON_ENERGY_LIMIT_KEV = 1e-2
-
-
-def is_neutron_library(library: MultigroupLibrary) -> bool:
-    """Whether a library describes neutrons (``neutron_library``): its top group edge lies below 10 eV.
-
-    Args:
-        library (MultigroupLibrary): the library.
-
-    Returns:
-        bool: True for a neutron library.
-    """
-    return float(library.group_edges[0]) < NEUTRON_ENERGY_LIMIT_KEV
-
-
-def has_upscatter(library: MultigroupLibrary) -> bool:
-    """Whether any transfer goes to a higher-energy group (``g_out < g_in``), as thermal neutrons do; photon
-    libraries only scatter down.
-
-    Args:
-        library (MultigroupLibrary): the library.
-
-    Returns:
-        bool: True when ``mu_s_l[..., 0]`` has a nonzero entry below the diagonal.
-    """
-    moments = library.mu_s_l
-    cached = _UPSCATTER.get(id(moments))
-    if cached is not None and cached[0]() is moments and cached[1] == moments._version:
-        return cached[2]
-    result = bool((moments[..., 0].abs().sum(0).tril(-1) > 0).any())  # once per tensor: a device sync on the GPU
-    key = id(moments)
-    _UPSCATTER[key] = (weakref.ref(moments, lambda _r, key=key: _UPSCATTER.pop(key, None)), moments._version, result)
-    return result
-
-
-_UPSCATTER: dict = {}  # id(mu_s_l) -> (weak reference, tensor version, has upscatter)
-
 
 def mu_t_volume(library: MultigroupLibrary, rho: Tensor) -> Tensor:
     """Return the total attenuation per group on a grid.

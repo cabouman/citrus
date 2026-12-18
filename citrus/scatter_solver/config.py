@@ -25,9 +25,10 @@ class SolverConfig:
     ``materials`` as a tuple in which a ``Material`` that copies a catalogue entry becomes the catalogue name.
 
     Attributes:
-        particle (str): "photon" (x-ray CT) or "neutron" (thermal and cold neutron imaging, ``neutron_library``).
-            Neutron libraries take their groups from the spectrum (``neutron_library.neutron_group_edges``) and ignore
-            the photon grouping fields and ``energy_min_kev``. Defaults to "photon".
+        particle (str): "photon" (x-ray CT, ``cross_section_library``) or "neutron" (thermal and cold neutron
+            imaging, ``neutron_library``). Neutron libraries take their groups from the spectrum
+            (``neutron_library.neutron_group_edges``) and ignore the photon grouping fields and ``energy_min_kev``.
+            Defaults to "photon".
         num_groups (int): number of energy groups G. Defaults to 6.
         group_edges_kev (Sequence[float] or None): explicit descending group edges in keV, num_groups + 1 values.
             Defaults to None, the edges of ``group_edges_method``.

@@ -26,9 +26,9 @@ dependencies = [
 [project.optional-dependencies]
 test = ["pytest"]
 docs = ["sphinx", "sphinx_book_theme", "sphinx-copybutton", "sphinxext-opengraph", "sphinx_design"]
-# fused GPU kernels (optional: PyTorch paths are used without Triton)
 # neutron CT: the neutron cross-section library is built from NCrystal (verified on 4.4.6)
 neutron = ["ncrystal>=4.0"]
+# fused GPU kernels (optional: PyTorch paths are used without Triton)
 gpu = [
     "triton; sys_platform == 'linux'",
     "triton-windows; sys_platform == 'win32'",

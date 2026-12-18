@@ -998,27 +998,22 @@ Neutron beams
 
 With ``SolverConfig(particle="neutron")`` the solver transports thermal and cold neutrons. Nothing in the transport,
 the uncollided rays, the scatter image or the loop depends on the particle: they take a multigroup library, and the
-neutron library (``neutron_library.build_neutron_library``) fills the same container from NCrystal. Energies stay in
-keV inside the library. What differs is in the library:
+neutron library (``neutron_library``) fills the same container from NCrystal. Three things differ:
 
-* the groups are log-spaced from the low end of the spectrum to its high end, and at least to five times the thermal
-  energy at room temperature, since neutrons that scatter in the sample gain energy from its atoms;
-* coherent elastic (Bragg) scattering of a polycrystal is computed from its reflection list: a reflection of
-  interplanar spacing :math:`d` scatters a neutron of wavelength :math:`\lambda < 2d` at the fixed cosine
-  :math:`\mu = 1 - \lambda^2 / 2d^2`, with the cross section
-  :math:`\sigma = \lambda^2 / (2 V n) \sum_{2d > \lambda} m\, d\, |F|^2`; it is averaged over sub-energies of
-  every fine bin, so the Bragg edges fall inside the groups;
-* incoherent elastic and inelastic scattering (bound hydrogen, phonons) are sampled with NCrystal per fine energy and
-  binned into the group transfer and its Legendre and angular tables. The transfer has entries above the diagonal
-  (downscatter) and below it (upscatter); the first-collision kernels take the upscatter diagonals, so source
-  iteration couples every group with every other;
-* absorption takes the place of photoabsorption, deposited locally; the loop's air threshold uses the neutron cross
-  sections, and the photon rule that sets the energy groups from the object size is not applied.
+* neutrons scatter up in energy as well as down, since the atoms of the object move. The transfer has entries on
+  both sides of the diagonal, the groups reach above the spectrum, and source iteration couples every group with every
+  other;
+* coherent elastic (Bragg) scattering of a polycrystal sends neutrons into cones at fixed angles, and incoherent and
+  inelastic scattering, dominant for hydrogen, change their energy; absorption takes the place of photoabsorption;
+* the detector response is the absorption probability of a converter screen,
+  :math:`1 - \exp(-\Sigma_a(E)\, t / \cos\theta)` for a screen of thickness :math:`t` (6LiF/ZnS or Gd2O2S; the
+  gadolinium resonances are not included), which counts neutrons.
 
-The source carries the beam's spectrum on either geometry (a parallel beam at a beamline), and the detector response
-is the absorption probability of a converter screen, :math:`1 - \exp(-\Sigma_a(E)\, t / \cos\theta)` for a screen
-of thickness :math:`t` (6LiF/ZnS or Gd2O2S; the gadolinium resonances are not included). Texture (preferred orientation
-of the grains) is not modeled: the scattering of a polycrystal is that of a random powder.
+The photon rule that sets the energy groups from the object size is not applied, and the hardening correction's
+tables end where the reference material's line integral reaches ``NEUTRON_MAX_REFERENCE_LINE_INTEGRAL``, since a few
+centimeters of a hydrogenous material stop thermal neutrons. Texture (preferred orientation of the grains) is not
+modeled: the scattering of a polycrystal is that of a random powder. :doc:`design_notes`, "Neutron data" and
+"Neutron library", describes the build.
 
 MBIR resume
 ~~~~~~~~~~~
