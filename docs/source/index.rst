@@ -1,8 +1,8 @@
-CITRUS: scatter-corrected MBIR for X-ray CT
-===========================================
+CITRUS: scatter-corrected MBIR for X-ray and neutron CT
+=======================================================
 
-**Reconstruct CT volumes from scatter-contaminated projections with a photon transport solver running inside the
-reconstruction loop.**
+**Reconstruct CT volumes from scatter-contaminated projections with a photon or neutron transport solver running
+inside the reconstruction loop.**
 
 Scatter is a major source of shading, cupping and wrong CT numbers whenever the beam irradiates a large volume of the
 object at once, as in cone-beam CT on flat or curved panels, circular or helical, and in parallel-beam CT with a wide
@@ -46,11 +46,11 @@ What CITRUS gives you
       sweep per iteration. With the volume held fixed the recursion *is* source iteration, so the scatter estimate is
       the converged one when the reconstruction has converged.
 
-   .. grid-item-card:: A deterministic photon transport solver
+   .. grid-item-card:: A deterministic transport solver for photons and neutrons
 
       Multigroup in energy, discrete ordinates in angle, linear-discontinuous finite elements in space, cross sections
-      of NIST XCOM with the Compton and Rayleigh angular distributions of xraylib, first-collision source exact in
-      energy, collapsed-cone projection to the detector with the anti-scatter grid and detector responses.
+      of NIST XCOM with the Compton and Rayleigh angular distributions of xraylib for photons, or of NCrystal for
+      thermal and cold neutrons, first-collision source exact in energy, collapsed-cone projection to the detector with the anti-scatter grid and detector responses.
 
    .. grid-item-card:: Independent of the reconstruction grid
 
@@ -113,8 +113,8 @@ The projected scatter :math:`s_v` and the primary :math:`p_v` of the current vol
 polychromatic model and MBIR's monoenergetic one. :doc:`method` has the derivation and :doc:`design_notes` the
 reasons behind the main implementation choices.
 
-Built on MBIRTORCH, NIST XCOM and xraylib
------------------------------------------
+Built on MBIRTORCH, NIST XCOM, xraylib and NCrystal
+---------------------------------------------------
 
 The reconstruction side is `MBIRTORCH <https://github.com/cabouman/mbirtorch>`_: its cone-beam and parallel-beam
 models provide the forward projections, the initial volume (FDK, or the filtered back projection of a parallel beam)
@@ -122,7 +122,8 @@ and the vectorized coordinate descent iterations, warm-started and resumed from 
 updates. The photon cross sections come from
 `NIST XCOM <https://physics.nist.gov/xcom>`_ (downloaded on first use) and the Compton and Rayleigh angular
 distributions from `xraylib <https://github.com/tschoonj/xraylib>`_; from them the multigroup cross-section library of
-the chosen reference materials is built once and cached.
+the chosen reference materials is built once and cached. The neutron library is built the same way from
+`NCrystal <https://github.com/mctools/ncrystal>`_.
 
 Documentation
 -------------

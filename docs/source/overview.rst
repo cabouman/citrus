@@ -29,6 +29,7 @@ Package layout
     ``photon_data``               the photon data: NIST XCOM cross sections (downloaded on first use), xraylib
                                   angular distributions
     ``cross_section_library``     the library builder from those data, cached on disk
+    ``neutron_library``           the neutron library builder from NCrystal, neutron spectra and converter screens
     ``source``                    point source or parallel beam: collimated field, off-focal emission, emission
                                   profile, beam filter
     ``detector``, ``grid_model``  detector responses, anti-scatter grids (analytic model of the septa)
@@ -70,16 +71,20 @@ Scope of the solver
   margins past the panel, off-focal emission, an emission profile (from the measured open field) and a beam filter
   whose thickness varies per direction; detector and anti-scatter-grid responses (grid septa along the channels, the
   rows or both) as lookup tables, built from the photon data for any catalogue material or given as a table.
+* Thermal and cold neutrons (``SolverConfig(particle="neutron")``): a white beam (a Maxwellian or a measured
+  wavelength spectrum) in log-spaced groups; Bragg scattering of polycrystals, incoherent elastic and inelastic
+  scattering with transfers up and down in energy, and absorption, from NCrystal; converter screens (6LiF/ZnS,
+  Gd2O2S) as detector responses.
 * Float32 on CUDA (production; fused Triton kernels) and float64 / CPU (reference and tests).
 
 Repository
 ----------
 
 ``demo/``
-    Seven quick-start scripts (:doc:`usage`, "Demos"). ``demo/basic/``: ``demo_basic_1_scatter_solver.py``
+    Eight quick-start scripts (:doc:`usage`, "Demos"). ``demo/basic/``: ``demo_basic_1_scatter_solver.py``
     (the scatter solver on one view of the WLAB phantom), ``demo_basic_2_parallel_beam.py`` (a monoenergetic parallel
-    beam), ``demo_basic_3_cone_beam.py`` (CITRUS on a circular cone-beam scan) and
-    ``demo_basic_4_custom_materials.py`` (user-defined materials). ``demo/advanced/``:
+    beam), ``demo_basic_3_cone_beam.py`` (CITRUS on a circular cone-beam scan), ``demo_basic_4_custom_materials.py``
+    (user-defined materials) and ``demo_basic_5_neutron.py`` (neutron CT of a fossil). ``demo/advanced/``:
     ``demo_advanced_1_custom_callbacks.py`` (convergence curves from the callbacks),
     ``demo_advanced_2_helical_cone.py`` (a helical scan on a curved CsI detector with an anti-scatter grid) and
     ``demo_advanced_3_custom_schedules.py`` (CITRUS against other scatter schedules, each built from a view

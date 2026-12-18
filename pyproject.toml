@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "citrus"
 dynamic = ["version"]
-description = "CITRUS: scatter-corrected X-ray CT reconstruction (cone and parallel beams) with an LBTE scatter solver in the loop"
+description = "CITRUS: scatter-corrected X-ray and neutron CT reconstruction (cone and parallel beams) with an LBTE scatter solver in the loop"
 readme = "README.md"
 license = { text = "BSD-3-Clause" }
 authors = [
@@ -27,6 +27,8 @@ dependencies = [
 test = ["pytest"]
 docs = ["sphinx", "sphinx_book_theme", "sphinx-copybutton", "sphinxext-opengraph", "sphinx_design"]
 # fused GPU kernels (optional: PyTorch paths are used without Triton)
+# neutron CT: the neutron cross-section library is built from NCrystal (verified on 4.4.6)
+neutron = ["ncrystal>=4.0"]
 gpu = [
     "triton; sys_platform == 'linux'",
     "triton-windows; sys_platform == 'win32'",

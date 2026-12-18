@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.30.0 - 2026-12-18
+
+- **Neutron CT.** `SolverConfig(particle="neutron")` builds the solver's multigroup library from NCrystal
+  (`citrus.scatter_solver.neutron_library`, the `neutron` extra): Bragg scattering of polycrystals from their
+  reflection lists, incoherent elastic and inelastic scattering sampled per energy with transfers up and down in
+  energy, and absorption. `Material.neutron_data` takes an NCrystal configuration; known names (`NEUTRON_DATA`) map to
+  NCrystal's data files and fluorapatite has its own structure; other materials become amorphous solids of their
+  composition, with a warning. `maxwellian_spectrum` and `wavelength_spectrum` give the beam, and
+  `neutron_screen_response` the 6LiF/ZnS or Gd2O2S converter screen. The fused first-collision kernels take the
+  upscatter diagonals; photon libraries have none and run as before. The loop's air threshold uses the neutron cross
+  sections, the photon grouping rule is skipped, and neutron linearization tables end at a line integral of 30.
+  Photon results are unchanged.
+- **Demo basic 5** reconstructs a neutron CT of a fossil-like section (quartz sand, a fluorapatite bone wall, an epoxy
+  pore), with the hardening correction referenced to quartz.
+- **Neutron validation.** `validation/neutron_mc` compares one view of the solver with a Python Monte Carlo and with
+  Geant4 + NCrystal; `validation/neutron_recon` reconstructs the fossil phantom from data of the CITRUS model and from
+  Geant4 + NCrystal projections.
+
 ## v0.29.0 - 2026-12-17
 
 - **Reference material of the hardening correction.** `CitrusConfig.reference_material` names the library material
