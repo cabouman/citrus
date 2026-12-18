@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.29.0 - 2026-12-17
+
+- **Reference material of the hardening correction.** `CitrusConfig.reference_material` names the library material
+  the hardening correction is referenced to: `beam_hardening_correction` maps the line integrals to that material's
+  attenuation at the effective energy (`water_linearization(..., material=)`), and `hardening_materials` are replaced
+  by it in the reference primary (`primary_signals(..., reference_material=)`). For an object of one material, such
+  as a metal part, that material makes the correction exact. The default (None) takes the solver's one material when
+  its materials are one material, or one material and air, and water otherwise, as before. Tables of a material other
+  than water reach the grid's diagonal in 240 steps.
+
 ## v0.28.1 - 2026-11-14
 
 - **Stage grids fill the full grid's box.** A multigrid stage's grid has round(n / `voxel_factor`) voxels along an

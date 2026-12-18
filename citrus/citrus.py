@@ -371,7 +371,7 @@ def primary_signals(solver: ScatterSolver, fields: MaterialFields, angles: Union
                     out: Optional[Tensor] = None,
                     quantity: Literal["signal", "planar_fluence"] = "signal",
                     reference: Optional[Tensor] = None, reference_materials: Sequence[int] = (),
-                    energy_kev: Optional[float] = None) -> Tensor:
+                    energy_kev: Optional[float] = None, reference_material: str = "water") -> Tensor:
     """Primary signals of every view from MBIRTORCH projections of the material density maps.
 
     The path lengths ``P_m = A rho_m`` in g/cm^2 of the materials present are projected one material at a time in chunks
@@ -395,6 +395,8 @@ def primary_signals(solver: ScatterSolver, fields: MaterialFields, angles: Union
             reference. Defaults to () (the reference is the primary).
         energy_kev (float, optional): energy of the monoenergetic attenuation of the reference in keV. Defaults to None
             (the spectrum mean of the library).
+        reference_material (str, optional): library material that replaces ``reference_materials`` in the reference
+            (water above). Defaults to "water".
 
     Returns:
         Tensor: [V, Rd, Cd] primary signal (or planar fluence) of every view.
@@ -422,9 +424,9 @@ def primary_signals(solver: ScatterSolver, fields: MaterialFields, angles: Union
         chunk_views = max(1, int(views_per_chunk))
     if reference is not None:  # the reference's materials and each one's rows of the projected path lengths
         library = solver.library
-        water = library.materials.index("water") if "water" in library.materials else None
+        water = library.materials.index(reference_material) if reference_material in library.materials else None
         if water is None:
-            raise ValueError("the reference primary needs water among the library's materials")
+            raise ValueError(f"the reference primary needs {reference_material} among the library's materials")
         attenuation = mass_attenuation_at(library, effective_energy(library) if energy_kev is None
                                           else float(energy_kev))
         replaced = {int(m) for m in reference_materials} - {water}
@@ -596,6 +598,35 @@ def extend_scene_slices(X: Tensor, threshold: float, slice_cm: float, fill_fract
     out = torch.cat([X[:, :, k0:k0 + 1].expand(-1, -1, k0), X[:, :, k0:k1 + 1],
                      X[:, :, k1:k1 + 1].expand(-1, -1, S - k1 - 1)], dim=2)
     return out, (k0, k1)
+
+
+def reference_material_of(config: "CitrusConfig", solver: ScatterSolver) -> str:
+    """Reference material of the hardening correction: ``config.reference_material``, or when it is None the solver's
+    one material if its materials are one material or one material and air, else water.
+
+    Args:
+        config (CitrusConfig): loop settings.
+        solver (ScatterSolver): the scatter solver (its configured materials).
+
+    Returns:
+        str: the material's library name.
+    """
+    if config.reference_material is not None:
+        return config.reference_material
+    names = [m if isinstance(m, str) else m.name for m in solver.config.materials]
+    solid = [n for n in names if n != "air"]
+    return solid[0] if len(solid) == 1 else "water"
+
+
+def _linearization_tables(config: "CitrusConfig", solver: ScatterSolver, grid: Grid) -> dict:
+    """Material and table range of the hardening correction's linearization: water's 60 cm in 60 steps, another
+    reference material the grid's diagonal (the longest path through the volume) in 240 steps."""
+    material = reference_material_of(config, solver)
+    if material == "water":
+        return {}
+    extents = (grid.shape[0] * grid.delta_voxel * grid.voxel_row_aspect, grid.shape[1] * grid.delta_voxel,
+               grid.shape[2] * grid.delta_voxel * grid.voxel_slice_aspect)
+    return dict(material=material, max_thickness_cm=float(np.sqrt(sum(e * e for e in extents))), num_thicknesses=241)
 
 
 def _water_attenuation(density_model: "DensityModel") -> float:
@@ -805,6 +836,11 @@ class CitrusConfig:
             polychromatic primary of the current volume and P_ref the same primary with the path of every listed
             material replaced by water of the same attenuation at the density model's effective energy, before the
             water linearization of ``beam_hardening_correction``. The library must hold water. Defaults to () (none).
+        reference_material (str or None): library material of the hardening correction: ``beam_hardening_correction``
+            maps to its line integrals at the effective energy, and ``hardening_materials`` are replaced by it. For an
+            object of one material (a metal part) that material makes the correction exact. Tables of another material
+            than water reach the grid's diagonal in 240 steps. Defaults to None: the solver's one material when its
+            materials are one material, or one material and air, else water.
         measurement_weights (array or None): non-negative multipliers of the MBIR weights, [V, Rd, Cd] or broadcastable
             to it ([Rd, Cd] or [Cd]), e.g. the redundancy taper of a half-fan scan's overlap; 0 leaves a measurement out
             of the fit. They do not change the scatter estimate. Defaults to None (all 1).
@@ -840,6 +876,7 @@ class CitrusConfig:
     extend_scatter_scene: bool = False
     beam_hardening_correction: bool = False
     hardening_materials: Sequence[str] = ()
+    reference_material: Optional[str] = None
     measurement_weights: Optional[Any] = None
     mbir_weighting: Literal["uniform", "transmission"] = "uniform"
     max_measurement_weight: Optional[float] = None
@@ -871,8 +908,11 @@ class CitrusConfig:
         hardening = self.hardening_materials
         if isinstance(hardening, str) or not all(isinstance(m, str) for m in hardening):
             raise ValueError(f"hardening_materials must be a sequence of material names, got {hardening!r}")
-        if "water" in hardening:
-            raise ValueError("hardening_materials: water is the reference of the hardening correction")
+        if self.reference_material is not None and not isinstance(self.reference_material, str):
+            raise ValueError(f"reference_material must be None or a material name, got {self.reference_material!r}")
+        if (self.reference_material or "water") in hardening:
+            raise ValueError(f"hardening_materials: {self.reference_material or 'water'} is the reference of the "
+                             "hardening correction")
         for name in ("resume_error_sinogram", "extend_scatter_scene", "beam_hardening_correction"):
             if not isinstance(getattr(self, name), (bool, np.bool_)):
                 raise ValueError(f"{name} must be a bool, got {getattr(self, name)!r}")
@@ -1892,7 +1932,8 @@ def _citrus_single(sinogram_counts, I0, angles, grid: Grid, geometry, solver: Sc
                                         emission_profile_angles=angle_array if per_view else None)
             if config.beam_hardening_correction:
                 linearization[0] = water_linearization(solver, density_models[0].energy_kev,
-                                                       angle=float(angle_array[0]))
+                                                       angle=float(angle_array[0]),
+                                                       **_linearization_tables(config, solver, grid))
         return density_models[0]
 
     hardening: list[Optional[Tensor]] = [None]  # ln(P / P_ref) of the last scatter update (hardening_materials)
@@ -1946,7 +1987,8 @@ def _citrus_single(sinogram_counts, I0, angles, grid: Grid, geometry, solver: Sc
         reference = torch.empty_like(primary) if config.hardening_materials else None
         reference_arguments = {} if reference is None else dict(
             reference=reference, energy_kev=density_model.energy_kev,
-            reference_materials=[material_index(solver.library, m) for m in config.hardening_materials])
+            reference_materials=[material_index(solver.library, m) for m in config.hardening_materials],
+            reference_material=reference_material_of(config, solver))
         primary_signals(solver, fields, angle_array, projector, config.primary_views_per_chunk, out=primary, **reference_arguments)
         if reference is not None:  # the hardening beyond water of the listed materials of the current volume
             hardening[0] = torch.log(primary.clamp_min(tiny) / reference.clamp_min(tiny))
@@ -2053,7 +2095,8 @@ def mbir_recon(sinogram_counts: Union[Tensor, np.ndarray], I0: Union[float, Tens
     if config.beam_hardening_correction:
         if solver is None:
             raise ValueError("beam_hardening_correction needs the scatter solver of the scanner (solver=)")
-        linearization = water_linearization(solver, config.energy_kev, angle=float(angle_array[0]))
+        linearization = water_linearization(solver, config.energy_kev, angle=float(angle_array[0]),
+                                            **_linearization_tables(config, solver, grid))
     X, info = _outer_loop(Y, _flat_field(I0, Y), angle_array, grid, geometry, config, schedule, scatter_stage, device,
                           regularization=regularization, init_recon=init_recon, model=model, callback=callback,
                           label="mbir", mbir_callback=mbir_callback, line_integral_correction=linearization)

@@ -1359,17 +1359,19 @@ class WaterLinearization:
         return out.reshape(shape)
 
 
-NEUTRON_MAX_WATER_LINE_INTEGRAL = 30.0  # last water line integral of a neutron linearization table
+NEUTRON_MAX_REFERENCE_LINE_INTEGRAL = 30.0  # last line integral of a neutron linearization table
 
 
 def water_linearization(solver: ScatterSolver, energy_kev: Optional[float] = None, max_thickness_cm: float = 60.0,
-                        num_thicknesses: int = 61, angle: float = 0.0) -> WaterLinearization:
-    """Per-pixel water linearization of the solver's primary model (``WaterLinearization``).
+                        num_thicknesses: int = 61, angle: float = 0.0, material: str = "water") -> WaterLinearization:
+    """Per-pixel linearization of the solver's primary model to one reference material (``WaterLinearization``).
 
-    The tables are the solver's primary signal through water thicknesses from 0 to ``max_thickness_cm`` with its source
-    (beam filter included; the emission profile cancels in the ratio and is left out), detector and grid responses;
-    the target is water's attenuation at ``energy_kev``. The library must hold water. For neutrons, which water stops
-    within centimeters, the tables end where water's line integral reaches ``NEUTRON_MAX_WATER_LINE_INTEGRAL``.
+    The tables are the solver's primary signal through thicknesses of the reference material (water unless
+    ``material`` names another) from 0 to ``max_thickness_cm`` with its source (beam filter included; the emission
+    profile cancels in the ratio and is left out), detector and grid responses; the target is the material's
+    attenuation at ``energy_kev``. The library must hold the material. For neutrons, which a few centimeters of a
+    hydrogenous material stop, the tables end where the material's line integral reaches
+    ``NEUTRON_MAX_REFERENCE_LINE_INTEGRAL``.
 
     Args:
         solver (ScatterSolver): the scatter solver; a lazy library is built here.
@@ -1379,6 +1381,7 @@ def water_linearization(solver: ScatterSolver, energy_kev: Optional[float] = Non
         num_thicknesses (int, optional): equally spaced water thicknesses of the tables, at least 2. Defaults to 61.
         angle (float, optional): view angle in rad of the tables (the ratio does not depend on it for a circular or
             helical scan). Defaults to 0.0.
+        material (str, optional): library name of the reference material. Defaults to "water".
 
     Returns:
         WaterLinearization: the map.
@@ -1389,12 +1392,12 @@ def water_linearization(solver: ScatterSolver, energy_kev: Optional[float] = Non
     if int(num_thicknesses) < 2 or not float(max_thickness_cm) > 0:
         raise ValueError("water_linearization needs num_thicknesses >= 2 and max_thickness_cm > 0")
     library = solver.library
-    water = material_index(library, "water")
+    water = material_index(library, material)
     density = float(library.nominal_density[water])
     energy = effective_energy(library) if energy_kev is None else float(energy_kev)
     attenuation = float(mass_attenuation_at(library, energy)[water]) * density
     if is_neutron_library(library):
-        max_thickness_cm = min(float(max_thickness_cm), NEUTRON_MAX_WATER_LINE_INTEGRAL / attenuation)
+        max_thickness_cm = min(float(max_thickness_cm), NEUTRON_MAX_REFERENCE_LINE_INTEGRAL / attenuation)
     source = replace(solver.source, emission_profile=None, emission_profile_angles=None)
     rows, channels = solver.geometry.image_shape
     nodes = torch.linspace(0.0, float(max_thickness_cm), int(num_thicknesses), dtype=torch.float64)
