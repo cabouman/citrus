@@ -10,3 +10,8 @@ target_link_libraries(neutron_g4 NCrystalGeant4::NCrystalGeant4 ${Geant4_LIBRARI
 if(MSVC)
   target_compile_options(neutron_g4 PRIVATE /O2 /W3 /wd4996)
 endif()
+add_executable(neutron_ct_g4 neutron_ct_g4.cc)
+target_link_libraries(neutron_ct_g4 NCrystalGeant4::NCrystalGeant4 ${Geant4_LIBRARIES})
+if(MSVC)
+  target_compile_options(neutron_ct_g4 PRIVATE /O2 /W3 /wd4996)
+endif()

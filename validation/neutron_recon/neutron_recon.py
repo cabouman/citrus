@@ -2,11 +2,18 @@
 
 The phantom is a 6 cm cylinder of quartz sand (2.2 g/cm^3) holding a bone shaft (a fluorapatite wall at 2.6 g/cm^3
 around a sand-filled cavity) and a pore filled with epoxy consolidant. The data are synthesized by the CITRUS forward
-model itself (scatter from a converged solve per view, polychromatic primary, Poisson noise), as in the demos, and
-reconstructed by FBP, plain MBIR, MBIR with the water hardening correction, and CITRUS (scatter and hardening). Water
-is a reference material only: the hardening correction maps line integrals through water.
+model itself (scatter from a converged solve per view, polychromatic primary, Poisson noise), as in the demos, or
+by Geant4 + NCrystal (geant4_scan.py, --geant4), and reconstructed by FBP, plain MBIR, MBIR with the water hardening
+correction, and CITRUS (scatter and hardening). Water is a reference material only: the hardening correction maps
+line integrals through water. The truth is the voxelized phantom's attenuation at the effective energy either way.
 
-Usage: python validation/neutron_recon/neutron_recon.py [out_dir]
+With --reference quartz the hardening correction is referenced to quartz (CitrusConfig.reference_material) and the
+library leaves out water.
+
+With --no-scatter CITRUS subtracts no scatter (the loop's scatter-to-primary ratio is zeroed; the hardening
+correction of its material maps stays), to separate its scatter and hardening corrections.
+
+Usage: python validation/neutron_recon/neutron_recon.py [out_dir] [--geant4 data.npz] [--reference quartz] [--no-scatter]
 """
 
 from __future__ import annotations
@@ -45,7 +52,32 @@ I0 = 2.0e4                                                 # open-beam counts pe
 screen_thickness_cm = 0.005                                # 6LiF/ZnS screen, 50 um
 hardening_materials = ("quartz", "fluorapatite", "epoxy")  # sources of hardening beyond water
 
-out_dir = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(os.path.abspath(__file__)), "results")
+arguments = sys.argv[1:]
+geant4_data, reference = None, "water"
+no_scatter = "--no-scatter" in arguments
+if no_scatter:
+    arguments.remove("--no-scatter")
+    import citrus.citrus as citrus_module
+
+    _outer_loop = citrus_module._outer_loop
+
+    def _outer_loop_without_scatter(Y, I0, angles, grid, geometry, config, schedule, scatter_stage, *args, **kwargs):
+        def stage(k, X, record):
+            ratio = scatter_stage(k, X, record)
+            return None if ratio is None else torch.zeros_like(ratio)
+        return _outer_loop(Y, I0, angles, grid, geometry, config, schedule,
+                           None if scatter_stage is None else stage, *args, **kwargs)
+
+    citrus_module._outer_loop = _outer_loop_without_scatter
+if "--reference" in arguments:
+    k = arguments.index("--reference")
+    reference = arguments[k + 1]
+    del arguments[k:k + 2]
+if "--geant4" in arguments:
+    k = arguments.index("--geant4")
+    geant4_data = arguments[k + 1]
+    del arguments[k:k + 2]
+out_dir = arguments[0] if arguments else os.path.join(os.path.dirname(os.path.abspath(__file__)), "results")
 os.makedirs(out_dir, exist_ok=True)
 device = "cuda"
 
@@ -55,6 +87,9 @@ grid = Grid(shape=(n, n, num_slices), delta_voxel=delta_voxel)
 geometry = ParallelGeometry.from_grid(grid, axis_detector_dist=axis_detector_dist, num_det_channels=num_det_channels,
                                       delta_det_channel=delta_voxel)
 angles = view_angles(num_views, geometry)
+if reference != "water":
+    materials = tuple(m for m in materials if m != "water")
+    hardening_materials = tuple(m for m in hardening_materials if m != reference)
 config = SolverConfig(particle="neutron", num_groups=8, materials=materials, transport_cell_cm=0.5,
                       quadrature_point_spacing_cm=0.25)
 make_solver = lambda: ScatterSolver(None, config, geometry, detector=neutron_screen_response(  # noqa: E731
@@ -80,7 +115,8 @@ for k, (name, density) in enumerate((("air", 0.0012), ("quartz", 2.2), ("fluorap
 rho = rho.to(device)
 
 # ---- Data (cached) ------------------------------------------------------------------------------------------------
-path = os.path.join(out_dir, f"fossil_neutron_{num_views}v_{n}px_I0{I0:.0e}".replace("+", ""))
+path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "results",
+                    f"fossil_neutron_{num_views}v_{n}px_I0{I0:.0e}".replace("+", ""))
 if os.path.exists(path + ".npz"):
     data = load_dataset(path)
 else:
@@ -88,8 +124,11 @@ else:
     data = synthesize_cone_beam_data(rho, grid, geometry, angles, make_solver(), I0=I0)
     save_dataset(data, path)
     print(f"synthesized in {time.time() - t0:.0f} s")
-Y, X_true = data["Y"], data["X_true"]
-print(f"scatter-to-primary ratio: median {np.median(data['SPR']):.3f}, max {data['SPR'].max():.3f}; "
+Y, X_true, spr = data["Y"], data["X_true"], data["SPR"]
+if geant4_data is not None:  # Geant4 counts; the truth stays the voxelized phantom
+    g4 = np.load(geant4_data)
+    Y, spr = g4["Y"], g4["S"] / g4["P"]
+print(f"scatter-to-primary ratio: median {np.median(spr):.3f}, max {spr.max():.3f}; "
       f"effective energy {1e6 * float(data['energy_kev']):.1f} meV")
 
 # ---- Reconstructions ----------------------------------------------------------------------------------------------
@@ -100,14 +139,15 @@ recons["FBP"] = info["init_recon"].cpu().numpy()
 recons["MBIR"] = X_mbir.cpu().numpy()
 print(f"MBIR {time.time() - t0:.0f} s")
 t0 = time.time()
-X_bh, _ = mbir_recon(Y, I0, angles, grid, geometry, CitrusConfig(beam_hardening_correction=True), solver=solver)
-recons["MBIR + water hardening correction"] = X_bh.cpu().numpy()
+X_bh, _ = mbir_recon(Y, I0, angles, grid, geometry, CitrusConfig(beam_hardening_correction=True,
+                                                                  reference_material=reference), solver=solver)
+recons[f"MBIR + {reference} hardening correction"] = X_bh.cpu().numpy()
 print(f"MBIR + hardening correction {time.time() - t0:.0f} s")
 t0 = time.time()
 X_citrus, info = citrus_recon(Y, I0, angles, grid, geometry, solver,
                               CitrusConfig(beam_hardening_correction=True, hardening_materials=hardening_materials,
-                                           verbose=True))
-recons["CITRUS"] = X_citrus.cpu().numpy()
+                                           reference_material=reference, verbose=True))
+recons["CITRUS, hardening only" if no_scatter else "CITRUS"] = X_citrus.cpu().numpy()
 print(f"CITRUS {time.time() - t0:.0f} s")
 
 # ---- Scores: relative RMSE, and mean / std per material in its interior (1 voxel eroded) --------------------------
@@ -147,7 +187,8 @@ for title, volume in panels:
 ax[1, 0].set_ylim(0, vmax)
 ax[1, 0].set_title("Central row (1/cm)")
 ax[1, 0].legend(fontsize=7)
-fig.suptitle("Neutron CT of a fossil-like section (inverse crime): quartz sand, fluorapatite bone, epoxy pore; "
+source = "inverse crime" if geant4_data is None else "Geant4 + NCrystal data"
+fig.suptitle(f"Neutron CT of a fossil-like section ({source}): quartz sand, fluorapatite bone, epoxy pore; "
              "293.6 K Maxwellian, 6LiF/ZnS screen; error scale +-0.08 1/cm")
 fig.tight_layout()
 fig.savefig(os.path.join(out_dir, "fossil_neutron_recons.png"), dpi=100)
